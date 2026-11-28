@@ -1,0 +1,193 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User preferences, display name, theme, currency, and monthly spending budget stored per authenticated user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Authenticated Firebase user UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userName": {
+          "type": "string",
+          "description": "Display name shown in the dashboard greeting.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "currency": {
+          "type": "string",
+          "description": "Preferred display currency code.",
+          "enum": ["INR", "USD", "EUR", "GBP"]
+        },
+        "theme": {
+          "type": "string",
+          "description": "Preferred UI color theme.",
+          "enum": ["light", "dark"]
+        },
+        "monthlyBudget": {
+          "type": "number",
+          "description": "Monthly spending cap in user's selected currency."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was last updated."
+        }
+      },
+      "required": ["uid", "userName", "currency", "theme", "monthlyBudget", "createdAt", "updatedAt"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "An income or expense entry recorded by the authenticated user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner UID matching the parent user document.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Short transaction title.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "amount": {
+          "type": "number",
+          "description": "Positive monetary amount."
+        },
+        "type": {
+          "type": "string",
+          "description": "Whether the transaction is income or expense.",
+          "enum": ["income", "expense"]
+        },
+        "category": {
+          "type": "string",
+          "description": "Income or expense category.",
+          "enum": [
+            "Food & Dining",
+            "Groceries",
+            "Travel",
+            "Shopping",
+            "Education",
+            "Bills",
+            "Healthcare",
+            "Entertainment",
+            "Personal",
+            "Salary",
+            "Freelance",
+            "Business",
+            "Pocket Money",
+            "Investments",
+            "Other"
+          ]
+        },
+        "date": {
+          "type": "string",
+          "description": "Transaction date in YYYY-MM-DD format.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "paymentMethod": {
+          "type": "string",
+          "description": "Payment instrument used.",
+          "enum": ["Cash", "UPI", "Credit Card", "Debit Card", "Bank Transfer", "Other"]
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional merchant or descriptive notes.",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when transaction was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when transaction was last updated."
+        }
+      },
+      "required": ["userId", "title", "amount", "type", "category", "date", "paymentMethod", "createdAt", "updatedAt"]
+    },
+    "FinancialGoal": {
+      "title": "FinancialGoal",
+      "description": "A user-defined savings goal with target amount, saved amount, and deadline.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner UID matching the parent user document.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Name of the savings goal.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "targetAmount": {
+          "type": "number",
+          "description": "Target savings amount (> 0)."
+        },
+        "currentAmount": {
+          "type": "number",
+          "description": "Amount saved so far (>= 0)."
+        },
+        "deadline": {
+          "type": "string",
+          "description": "Target date in YYYY-MM-DD format.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "category": {
+          "type": "string",
+          "description": "Goal category label.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when goal was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when goal was last updated."
+        }
+      },
+      "required": ["userId", "title", "targetAmount", "currentAmount", "deadline", "category", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated user's profile preferences and monthly budget."
+    },
+    "/users/{userId}/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "User's private income and expense transactions."
+    },
+    "/users/{userId}/goals/{goalId}": {
+      "schema": { "$ref": "#/entities/FinancialGoal" },
+      "description": "User's private financial savings goals."
+    }
+  }
+}

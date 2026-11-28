@@ -1,0 +1,6 @@
+{
+  "name": "Spendly",
+  "description": "Know where your money goes. A clean, responsive personal finance tracker to record income and expenses, monitor spending, analyze financial activity, and manage daily transactions.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

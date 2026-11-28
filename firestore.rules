@@ -1,0 +1,232 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Hardened Global Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    // --- Validation Helpers ---
+    function isValidIsoDate(d) {
+      return d is string
+        && d.size() == 10
+        && d.matches('^(19|20)\\d{2}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$')
+        && !d.matches('^\\d{4}-02-(30|31)$')
+        && !d.matches('^\\d{4}-(04|06|09|11)-31$')
+        && (
+          !d.matches('^\\d{4}-02-29$')
+          || (d.matches('^(19|20)([02468][048]|[13579][26])-02-29$') && d != '1900-02-29')
+        );
+    }
+
+    function isValidCategoryForType(txType, category) {
+      return (
+        txType == 'expense' && category in [
+          'Food & Dining', 'Groceries', 'Travel', 'Shopping', 'Education',
+          'Bills', 'Healthcare', 'Entertainment', 'Personal', 'Other'
+        ]
+      ) || (
+        txType == 'income' && category in [
+          'Salary', 'Freelance', 'Business', 'Pocket Money', 'Investments', 'Other'
+        ]
+      );
+    }
+
+    // --- Validation Blueprints (Anti-Update-Gap) ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'userName', 'currency', 'theme', 'monthlyBudget', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'userName', 'currency', 'theme', 'monthlyBudget', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.userName is string
+        && data.userName.trim().size() >= 1
+        && data.userName.size() <= 80
+        && data.currency is string
+        && data.currency in ['INR', 'USD', 'EUR', 'GBP']
+        && data.theme is string
+        && data.theme in ['light', 'dark']
+        && (data.monthlyBudget is int || data.monthlyBudget is float)
+        && data.monthlyBudget >= 0
+        && data.monthlyBudget <= 1000000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTransaction(data, userId) {
+      return data.keys().hasAll(['userId', 'title', 'amount', 'type', 'category', 'date', 'paymentMethod', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'title', 'amount', 'type', 'category', 'date', 'paymentMethod', 'notes', 'createdAt', 'updatedAt'])
+        && data.userId is string
+        && data.userId == userId
+        && isValidId(data.userId)
+        && data.title is string
+        && data.title.trim().size() >= 1
+        && data.title.size() <= 120
+        && (data.amount is int || data.amount is float)
+        && data.amount > 0
+        && data.amount <= 1000000000
+        && data.type is string
+        && data.type in ['income', 'expense']
+        && data.category is string
+        && data.category.size() >= 1
+        && data.category.size() <= 40
+        && isValidCategoryForType(data.type, data.category)
+        && isValidIsoDate(data.date)
+        && data.paymentMethod is string
+        && data.paymentMethod in ['Cash', 'UPI', 'Credit Card', 'Debit Card', 'Bank Transfer', 'Other']
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 300))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFinancialGoal(data, userId) {
+      return data.keys().hasAll(['userId', 'title', 'targetAmount', 'currentAmount', 'deadline', 'category', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'title', 'targetAmount', 'currentAmount', 'deadline', 'category', 'createdAt', 'updatedAt'])
+        && data.userId is string
+        && data.userId == userId
+        && isValidId(data.userId)
+        && data.title is string
+        && data.title.trim().size() >= 1
+        && data.title.size() <= 100
+        && (data.targetAmount is int || data.targetAmount is float)
+        && data.targetAmount > 0
+        && data.targetAmount <= 1000000000
+        && (data.currentAmount is int || data.currentAmount is float)
+        && data.currentAmount >= 0
+        && data.currentAmount <= 1000000000
+        && isValidIsoDate(data.deadline)
+        && data.category is string
+        && data.category.trim().size() >= 1
+        && data.category.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+    match /users/{userId} {
+      // Never allow listing all users (PII / user isolation)
+      allow list: if false;
+
+      allow get: if isValidId(userId) && isOwner(userId);
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['userName', 'monthlyBudget', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['theme', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['currency', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['userName', 'currency', 'theme', 'monthlyBudget', 'updatedAt'])
+        );
+
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      // Subcollection: User Transactions
+      match /transactions/{transactionId} {
+        allow get: if isValidId(userId) && isValidId(transactionId) && isOwner(userId);
+
+        allow list: if isValidId(userId)
+          && isOwner(userId)
+          && resource.data.userId == request.auth.uid
+          && request.query.limit <= 2000;
+
+        allow create: if isValidId(userId)
+          && isValidId(transactionId)
+          && isOwner(userId)
+          && isValidTransaction(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isValidId(userId)
+          && isValidId(transactionId)
+          && isOwner(userId)
+          && isValidTransaction(incoming(), userId)
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'amount', 'type', 'category', 'date', 'paymentMethod', 'notes', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(userId)
+          && isValidId(transactionId)
+          && isOwner(userId);
+      }
+
+      // Subcollection: User Savings Goals
+      match /goals/{goalId} {
+        allow get: if isValidId(userId) && isValidId(goalId) && isOwner(userId);
+
+        allow list: if isValidId(userId)
+          && isOwner(userId)
+          && resource.data.userId == request.auth.uid
+          && request.query.limit <= 500;
+
+        allow create: if isValidId(userId)
+          && isValidId(goalId)
+          && isOwner(userId)
+          && isValidFinancialGoal(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isValidId(userId)
+          && isValidId(goalId)
+          && isOwner(userId)
+          && isValidFinancialGoal(incoming(), userId)
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['currentAmount', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'targetAmount', 'currentAmount', 'deadline', 'category', 'updatedAt'
+            ])
+          );
+
+        allow delete: if isValidId(userId)
+          && isValidId(goalId)
+          && isOwner(userId);
+      }
+    }
+  }
+}

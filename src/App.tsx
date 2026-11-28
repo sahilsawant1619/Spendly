@@ -1,0 +1,1523 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  deleteUser,
+  EmailAuthProvider,
+  onAuthStateChanged,
+  reauthenticateWithCredential,
+  reauthenticateWithPopup,
+  signOut,
+  User,
+} from 'firebase/auth';
+import { enableNetwork } from 'firebase/firestore';
+import { Calendar, CheckCircle2, ChevronDown, LogOut, Plus, RefreshCw, WifiOff } from 'lucide-react';
+import { AnalyticsView } from './components/analytics/AnalyticsView';
+import { AuthScreen } from './components/auth/AuthScreen';
+import { OnboardingChoiceScreen } from './components/auth/OnboardingChoiceScreen';
+import { SessionLockScreen } from './components/auth/SessionLockScreen';
+import { VerifyEmailScreen } from './components/auth/VerifyEmailScreen';
+import { InsightPanel } from './components/dashboard/InsightPanel';
+import { QuickActions } from './components/dashboard/QuickActions';
+import { RecentTransactions } from './components/dashboard/RecentTransactions';
+import { SpendingOverview } from './components/dashboard/SpendingOverview';
+import { SummaryCards } from './components/dashboard/SummaryCards';
+import { BudgetModal } from './components/goals/BudgetModal';
+import { GoalModal } from './components/goals/GoalModal';
+import { GoalsView } from './components/goals/GoalsView';
+import { Header } from './components/layout/Header';
+import { Sidebar, SpendlyLogo } from './components/layout/Sidebar';
+import { NotificationsView } from './components/notifications/NotificationsView';
+import { ReportsView } from './components/reports/ReportsView';
+import { SettingsView } from './components/settings/SettingsView';
+import { TransactionModal } from './components/transactions/TransactionModal';
+import {
+  CompletedTransactionReceipt,
+  pickNextFinanceTagline,
+  TransactionSuccessOverlay,
+} from './components/transactions/TransactionSuccessOverlay';
+import { TransactionsView } from './components/transactions/TransactionsView';
+import { DEFAULT_SETTINGS } from './data/demoData';
+import {
+  auth,
+  clearLocalFirestoreCache,
+  db,
+  googleProvider,
+  isOfflineFirestoreError,
+} from './firebase';
+import { useOnlineStatus } from './hooks/useOnlineStatus';
+import {
+  AppSettings,
+  FinancialGoal,
+  NavTab,
+  OverviewRange,
+  Transaction,
+  TransactionType,
+} from './types/finance';
+import {
+  calculateCategoryBreakdown,
+  calculateFinancialInsight,
+  calculateMonthMetrics,
+  exportTransactionsToCSV,
+  formatMonthLabel,
+  getAvailableMonths,
+  getMonthKey,
+  getTodayISO,
+  setCurrencyMasking,
+} from './utils/finance';
+import {
+  clearUserCollections,
+  contributeGoalDoc,
+  createGoalDoc,
+  createTransactionDoc,
+  deleteAccountData,
+  deleteGoalDoc,
+  deleteTransactionDoc,
+  ensureUserProfile,
+  seedDemoDataForUser,
+  subscribeGoals,
+  subscribeTransactions,
+  subscribeUserProfile,
+  updateGoalDoc,
+  updateTransactionDoc,
+  updateUserSettingsDoc,
+} from './utils/firestoreService';
+import {
+  buildNotifications,
+  loadDismissedNotificationIds,
+  loadNotifPrefs,
+  loadSeenNotificationIds,
+  NOTIF_PREFS_EVENT,
+  NOTIF_STORAGE_KEY,
+  NotificationPrefs,
+  saveDismissedNotificationIds,
+  saveSeenNotificationIds,
+} from './utils/notifications';
+import {
+  clearAllUserLocalStorage,
+  DEFAULT_PRIVACY_PREFS,
+  getAutoLockDurationMs,
+  isSessionLockedOrExpired,
+  loadDiscreetModeOverride,
+  loadPrivacyPrefs,
+  lockStateKeyForUser,
+  mapReauthError,
+  markSessionLocked,
+  PRIVACY_PREFS_EVENT,
+  PrivacyPrefs,
+  recordSessionActivity,
+  saveDiscreetModeOverride,
+  unlockSessionState,
+} from './utils/privacy';
+
+export default function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [verificationTick, setVerificationTick] = useState(0);
+  const [firestoreReady, setFirestoreReady] = useState(false);
+  const [onboardingPending, setOnboardingPending] = useState(false);
+  const [loadingSampleData, setLoadingSampleData] = useState(false);
+  const [offlineError, setOfflineError] = useState<string | null>(null);
+  const [asyncError, setAsyncError] = useState<Error | null>(null);
+
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [goals, setGoals] = useState<FinancialGoal[]>([]);
+  const [settings, setSettings] = useState<AppSettings>(() => {
+    const cachedTheme =
+      typeof window !== 'undefined' && localStorage.getItem('spendly_theme') === 'dark'
+        ? 'dark'
+        : 'light';
+    return { ...DEFAULT_SETTINGS, theme: cachedTheme };
+  });
+
+  const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
+  const previousTabRef = useRef<NavTab>('dashboard');
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => getMonthKey(getTodayISO()));
+  const [overviewRange, setOverviewRange] = useState<OverviewRange>('this_month');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+
+  // Notifications state (shared between Header badge and dedicated NotificationsView)
+  const [notifPrefs, setNotifPrefs] = useState<NotificationPrefs>(() => loadNotifPrefs());
+  const [dismissedNotifIds, setDismissedNotifIds] = useState<string[]>(() =>
+    loadDismissedNotificationIds()
+  );
+  const [seenNotifIds, setSeenNotifIds] = useState<string[]>(() =>
+    loadSeenNotificationIds()
+  );
+  const [notifClockTick, setNotifClockTick] = useState(0);
+
+  // Month picker dropdown state
+  const [monthMenuOpen, setMonthMenuOpen] = useState(false);
+  const monthMenuRef = useRef<HTMLDivElement>(null);
+
+  // Modals state
+  const [txModalOpen, setTxModalOpen] = useState(false);
+  const [txModalType, setTxModalType] = useState<TransactionType>('expense');
+  const [editingTx, setEditingTx] = useState<Transaction | null>(null);
+
+  const [goalModalOpen, setGoalModalOpen] = useState(false);
+  const [editingGoal, setEditingGoal] = useState<FinancialGoal | null>(null);
+
+  const [budgetModalOpen, setBudgetModalOpen] = useState(false);
+
+  // Google Pay style transaction confirmation overlay state
+  const [txReceipt, setTxReceipt] = useState<CompletedTransactionReceipt | null>(null);
+  const txReceiptTimerRef = useRef<number | null>(null);
+  const txModalCloseTimerRef = useRef<number | null>(null);
+
+  // Privacy controls: Discreet Mode & Inactivity Session Lock
+  const [privacyPrefs, setPrivacyPrefs] = useState<PrivacyPrefs>(() => ({
+    ...DEFAULT_PRIVACY_PREFS,
+  }));
+  const [discreetMode, setDiscreetMode] = useState<boolean>(false);
+  const [sessionLocked, setSessionLocked] = useState<boolean>(false);
+
+  // Active Firestore listener unsubscribe registry for safe sign-out / account deletion teardown
+  const activeUnsubsRef = useRef<(() => void)[]>([]);
+  const signingOutRef = useRef<boolean>(false);
+  const latestUserRef = useRef<User | null>(user);
+  latestUserRef.current = user;
+
+  const userUid = user?.uid ?? null;
+  const userEmailVerified = Boolean(user?.emailVerified);
+
+  // Network connectivity tracking
+  const isOnline = useOnlineStatus();
+  const prevOnlineRef = useRef<boolean>(isOnline);
+  const [showOfflineNotice, setShowOfflineNotice] = useState<boolean>(() => !isOnline);
+
+  // Toast feedback
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  // Synchronize currency masking immediately before child components render
+  setCurrencyMasking(discreetMode);
+
+  const detachActiveListeners = useCallback(() => {
+    for (const unsub of activeUnsubsRef.current) {
+      try {
+        unsub();
+      } catch {
+        // Ignore teardown errors
+      }
+    }
+    activeUnsubsRef.current = [];
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (txReceiptTimerRef.current) {
+        window.clearTimeout(txReceiptTimerRef.current);
+      }
+      if (txModalCloseTimerRef.current) {
+        window.clearTimeout(txModalCloseTimerRef.current);
+      }
+      if (toastTimerRef.current) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMessage(null);
+    }, 3000);
+  };
+
+  // Automatically show offline popup for 3.5s when offline, and resume cloud sync when back online
+  useEffect(() => {
+    const wasOnline = prevOnlineRef.current;
+    prevOnlineRef.current = isOnline;
+
+    if (!isOnline) {
+      setShowOfflineNotice(true);
+      const timer = window.setTimeout(() => {
+        setShowOfflineNotice(false);
+      }, 3500);
+      return () => window.clearTimeout(timer);
+    }
+
+    setShowOfflineNotice(false);
+    if (!wasOnline && userUid) {
+      void enableNetwork(db).catch(() => undefined);
+      setOfflineError(null);
+      showToast('Back online — syncing your changes.');
+    }
+  }, [isOnline, userUid]);
+
+  // Throw async Firestore errors during render so ErrorBoundary catches them cleanly
+  if (asyncError) {
+    throw asyncError;
+  }
+
+  // Sync theme class on <html>
+  useEffect(() => {
+    const root = document.documentElement;
+    if (settings.theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+    try {
+      localStorage.setItem('spendly_theme', settings.theme);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [settings.theme]);
+
+  // Listen to Firebase Auth state
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
+      setUser(firebaseUser);
+      setAuthReady(true);
+      if (firebaseUser && firebaseUser.emailVerified) {
+        const prefs = loadPrivacyPrefs(firebaseUser.uid);
+        setPrivacyPrefs(prefs);
+        const initialDiscreet = loadDiscreetModeOverride(
+          firebaseUser.uid,
+          prefs.hideAmountsOnLaunch
+        );
+        setDiscreetMode(initialDiscreet);
+        setCurrencyMasking(initialDiscreet);
+
+        if (isSessionLockedOrExpired(firebaseUser.uid, prefs.autoLockTimeout)) {
+          markSessionLocked(firebaseUser.uid);
+          setSessionLocked(true);
+        } else {
+          recordSessionActivity(firebaseUser.uid);
+          setSessionLocked(false);
+        }
+      } else {
+        setTransactions([]);
+        setGoals([]);
+        setFirestoreReady(false);
+        setOnboardingPending(false);
+        setLoadingSampleData(false);
+        setTxReceipt(null);
+        setSessionLocked(false);
+        setDiscreetMode(false);
+        setCurrencyMasking(false);
+        setPrivacyPrefs({ ...DEFAULT_PRIVACY_PREFS });
+      }
+    });
+    return () => unsubscribe();
+  }, []);
+
+  // Listen for live privacy preference updates from Settings -> Privacy & Security
+  useEffect(() => {
+    if (!user?.uid) return;
+    const uid = user.uid;
+
+    const handlePrivacyEvent = (event: Event) => {
+      const detail = (event as CustomEvent<PrivacyPrefs>).detail;
+      const next = detail ?? loadPrivacyPrefs(uid);
+      setPrivacyPrefs(next);
+      if (next.autoLockTimeout !== 'never') {
+        recordSessionActivity(uid);
+      }
+    };
+
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === lockStateKeyForUser(uid)) {
+        const latestPrefs = loadPrivacyPrefs(uid);
+        if (isSessionLockedOrExpired(uid, latestPrefs.autoLockTimeout)) {
+          setSessionLocked(true);
+        }
+      }
+    };
+
+    window.addEventListener(PRIVACY_PREFS_EVENT, handlePrivacyEvent);
+    window.addEventListener('storage', handleStorage);
+    return () => {
+      window.removeEventListener(PRIVACY_PREFS_EVENT, handlePrivacyEvent);
+      window.removeEventListener('storage', handleStorage);
+    };
+  }, [user?.uid]);
+
+  // Enforce Inactivity Session Timeout across user interactions and tab visibility changes
+  useEffect(() => {
+    if (!authReady || !userUid || !userEmailVerified || sessionLocked) {
+      return;
+    }
+
+    const durationMs = getAutoLockDurationMs(privacyPrefs.autoLockTimeout);
+    if (durationMs === null) {
+      return;
+    }
+
+    const uid = userUid;
+    let timeoutId: number | undefined;
+    let lastRecorded = Date.now();
+
+    const triggerLock = () => {
+      markSessionLocked(uid);
+      setSessionLocked(true);
+    };
+
+    const scheduleTimer = () => {
+      if (timeoutId !== undefined) {
+        window.clearTimeout(timeoutId);
+      }
+      timeoutId = window.setTimeout(() => {
+        if (isSessionLockedOrExpired(uid, privacyPrefs.autoLockTimeout)) {
+          triggerLock();
+        }
+      }, durationMs);
+    };
+
+    const checkExpiryNow = () => {
+      if (isSessionLockedOrExpired(uid, privacyPrefs.autoLockTimeout)) {
+        triggerLock();
+        return true;
+      }
+      return false;
+    };
+
+    if (checkExpiryNow()) {
+      return;
+    }
+
+    recordSessionActivity(uid, lastRecorded);
+    scheduleTimer();
+
+    const handleActivity = () => {
+      const now = Date.now();
+      // Throttle localStorage writes to once every 2 seconds while always resetting the idle timer
+      if (now - lastRecorded >= 2000) {
+        lastRecorded = now;
+        recordSessionActivity(uid, now);
+      }
+      scheduleTimer();
+    };
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        if (!checkExpiryNow()) {
+          scheduleTimer();
+        }
+      }
+    };
+
+    const activityEvents: (keyof WindowEventMap)[] = [
+      'pointerdown',
+      'pointermove',
+      'keydown',
+      'touchstart',
+      'scroll',
+    ];
+
+    for (const evt of activityEvents) {
+      window.addEventListener(evt, handleActivity, { passive: true });
+    }
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+
+    const wallClockInterval = window.setInterval(() => {
+      checkExpiryNow();
+    }, 15_000);
+
+    return () => {
+      if (timeoutId !== undefined) {
+        window.clearTimeout(timeoutId);
+      }
+      window.clearInterval(wallClockInterval);
+      for (const evt of activityEvents) {
+        window.removeEventListener(evt, handleActivity);
+      }
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+    };
+  }, [authReady, userUid, userEmailVerified, sessionLocked, privacyPrefs.autoLockTimeout]);
+
+  // Attach Firestore listeners when auth is ready AND user has verified email (works online & offline)
+  useEffect(() => {
+    const activeUser = latestUserRef.current;
+    if (!authReady || !activeUser || !userUid || !userEmailVerified) {
+      return;
+    }
+
+    let cancelled = false;
+    let unsubProfile: (() => void) | undefined;
+    let unsubTransactions: (() => void) | undefined;
+    let unsubGoals: (() => void) | undefined;
+
+    setFirestoreReady(false);
+    setOfflineError(null);
+
+    const pendingKey = `spendly_onboarding_pending_${userUid}`;
+    const settingsCacheKey = `spendly_settings_cache_${userUid}`;
+
+    // Hydrate cached settings immediately so offline cold launches feel instant
+    try {
+      const cachedRaw = localStorage.getItem(settingsCacheKey);
+      if (cachedRaw) {
+        const parsed = JSON.parse(cachedRaw) as Partial<AppSettings>;
+        setSettings((prev) => ({
+          ...prev,
+          ...parsed,
+        }));
+      }
+    } catch {
+      // Ignore storage errors
+    }
+
+    (async () => {
+      try {
+        // Never force a network token refresh — allow offline sessions to open seamlessly
+        if (typeof navigator === 'undefined' || navigator.onLine) {
+          await activeUser.getIdToken(false).catch(() => undefined);
+        }
+        if (cancelled) return;
+        const { isNewUser } = await ensureUserProfile(activeUser);
+        if (cancelled) return;
+
+        if (isNewUser) {
+          try {
+            localStorage.setItem(pendingKey, '1');
+          } catch {
+            // Ignore storage errors
+          }
+          setOnboardingPending(true);
+        } else {
+          let hasPendingFlag = false;
+          try {
+            hasPendingFlag = localStorage.getItem(pendingKey) === '1';
+          } catch {
+            hasPendingFlag = false;
+          }
+          setOnboardingPending(hasPendingFlag);
+        }
+
+        unsubProfile = subscribeUserProfile(
+          userUid,
+          (nextSettings) => {
+            if (!cancelled) {
+              setSettings(nextSettings);
+              try {
+                localStorage.setItem(settingsCacheKey, JSON.stringify(nextSettings));
+              } catch {
+                // Ignore storage errors
+              }
+            }
+          },
+          (err) => {
+            if (!cancelled) setAsyncError(err);
+          }
+        );
+
+        unsubTransactions = subscribeTransactions(
+          userUid,
+          (txs) => {
+            if (!cancelled) {
+              setTransactions(txs);
+              if (txs.length > 0) {
+                try {
+                  localStorage.removeItem(pendingKey);
+                } catch {
+                  // Ignore storage errors
+                }
+                setOnboardingPending(false);
+              }
+              setFirestoreReady(true);
+            }
+          },
+          (err) => {
+            if (!cancelled) setAsyncError(err);
+          }
+        );
+
+        unsubGoals = subscribeGoals(
+          userUid,
+          (nextGoals) => {
+            if (!cancelled) setGoals(nextGoals);
+          },
+          (err) => {
+            if (!cancelled) setAsyncError(err);
+          }
+        );
+
+        activeUnsubsRef.current = [unsubProfile, unsubTransactions, unsubGoals];
+
+        // Ensure offline cold launch never stalls on skeleton if IndexedDB cache is empty
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          window.setTimeout(() => {
+            if (!cancelled) {
+              setFirestoreReady(true);
+            }
+          }, 400);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          if (isOfflineFirestoreError(err)) {
+            // Do not lock the user out when offline — let them use local cache
+            setFirestoreReady(true);
+          } else {
+            setAsyncError(err instanceof Error ? err : new Error(String(err)));
+          }
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      unsubProfile?.();
+      unsubTransactions?.();
+      unsubGoals?.();
+      activeUnsubsRef.current = [];
+    };
+  }, [authReady, userUid, userEmailVerified, verificationTick]);
+
+  // Close month menu on outside click
+  useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      if (monthMenuRef.current && !monthMenuRef.current.contains(e.target as Node)) {
+        setMonthMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
+
+  const availableMonths = useMemo(
+    () => getAvailableMonths(transactions),
+    [transactions]
+  );
+
+  useEffect(() => {
+    if (!availableMonths.includes(selectedMonth) && availableMonths.length > 0) {
+      setSelectedMonth(availableMonths[0]);
+    }
+  }, [availableMonths, selectedMonth]);
+
+  // Core derived metrics
+  const monthMetrics = useMemo(
+    () => calculateMonthMetrics(transactions, selectedMonth),
+    [transactions, selectedMonth]
+  );
+
+  const spendingBreakdown = useMemo(
+    () => calculateCategoryBreakdown(transactions, selectedMonth, overviewRange, 5),
+    [transactions, selectedMonth, overviewRange]
+  );
+
+  const financialInsight = useMemo(
+    () =>
+      calculateFinancialInsight(
+        monthMetrics,
+        settings.monthlyBudget,
+        settings.currency
+      ),
+    [monthMetrics, settings.monthlyBudget, settings.currency, discreetMode]
+  );
+
+  const dashboardRecentTransactions = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return transactions
+      .filter((tx) => {
+        if (getMonthKey(tx.date) !== selectedMonth) return false;
+        if (!q) return true;
+        const hay = `${tx.title} ${tx.category} ${tx.paymentMethod} ${tx.notes || ''}`.toLowerCase();
+        return hay.includes(q);
+      })
+      .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
+  }, [transactions, selectedMonth, searchQuery]);
+
+  const defaultTxDate = useMemo(() => {
+    const today = getTodayISO();
+    if (getMonthKey(today) === selectedMonth) return today;
+    return `${selectedMonth}-15`;
+  }, [selectedMonth]);
+
+  // Listen for live preference updates from Settings -> Notifications & Reminders
+  useEffect(() => {
+    const handleCustomUpdate = (event: Event) => {
+      const detail = (event as CustomEvent<NotificationPrefs>).detail;
+      setNotifPrefs(detail ?? loadNotifPrefs());
+    };
+
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === NOTIF_STORAGE_KEY) {
+        setNotifPrefs(loadNotifPrefs());
+      }
+    };
+
+    window.addEventListener(NOTIF_PREFS_EVENT, handleCustomUpdate);
+    window.addEventListener('storage', handleStorage);
+    return () => {
+      window.removeEventListener(NOTIF_PREFS_EVENT, handleCustomUpdate);
+      window.removeEventListener('storage', handleStorage);
+    };
+  }, []);
+
+  // Re-evaluate daily reminder once per minute when enabled
+  useEffect(() => {
+    if (!notifPrefs.dailyReminder) return;
+    const timer = window.setInterval(() => {
+      setNotifClockTick((t) => t + 1);
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [notifPrefs.dailyReminder]);
+
+  const allNotifications = useMemo(
+    () =>
+      buildNotifications({
+        prefs: notifPrefs,
+        monthlyBudget: settings.monthlyBudget,
+        currentMonthExpenses: monthMetrics.totalExpenses,
+        currentMonthIncome: monthMetrics.totalIncome,
+        selectedMonth,
+        currency: settings.currency,
+        transactions,
+        goals,
+        now: new Date(),
+      }),
+    [
+      notifPrefs,
+      settings.monthlyBudget,
+      monthMetrics.totalExpenses,
+      monthMetrics.totalIncome,
+      selectedMonth,
+      settings.currency,
+      transactions,
+      goals,
+      notifClockTick,
+      discreetMode,
+    ]
+  );
+
+  const dismissedNotifSet = useMemo(() => new Set(dismissedNotifIds), [dismissedNotifIds]);
+  const seenNotifSet = useMemo(() => new Set(seenNotifIds), [seenNotifIds]);
+
+  const visibleNotifications = useMemo(
+    () => allNotifications.filter((n) => !dismissedNotifSet.has(n.id)),
+    [allNotifications, dismissedNotifSet]
+  );
+
+  // Mark visible notifications as seen whenever the user views the Notifications page
+  useEffect(() => {
+    if (activeTab !== 'notifications' || visibleNotifications.length === 0) return;
+    setSeenNotifIds((prev) => {
+      const prevSet = new Set(prev);
+      const missing = visibleNotifications
+        .map((n) => n.id)
+        .filter((id) => !prevSet.has(id));
+      if (missing.length === 0) return prev;
+      const next = [...prev, ...missing];
+      saveSeenNotificationIds(next);
+      return next;
+    });
+  }, [activeTab, visibleNotifications]);
+
+  const unseenNotifications = useMemo(
+    () => visibleNotifications.filter((n) => !seenNotifSet.has(n.id)),
+    [visibleNotifications, seenNotifSet]
+  );
+
+  const dismissedNotifCount = allNotifications.length - visibleNotifications.length;
+  const hasWarningNotification = unseenNotifications.some((n) => n.tone === 'warn');
+
+  const handleSignOut = async () => {
+    if (signingOutRef.current) return;
+    signingOutRef.current = true;
+    try {
+      // 1. Detach all active Firestore snapshot listeners BEFORE touching persistence
+      detachActiveListeners();
+      // 2. Purge all user-specific localStorage / sessionStorage keys
+      clearAllUserLocalStorage();
+      // 3. Reset in-memory financial state immediately
+      setTransactions([]);
+      setGoals([]);
+      setSessionLocked(false);
+      setDiscreetMode(false);
+      setCurrencyMasking(false);
+      // 4. Sign out of Firebase Auth
+      await signOut(auth);
+      // 5. Terminate Firestore and clear local IndexedDB cache safely
+      await clearLocalFirestoreCache();
+    } finally {
+      // Reload ensures a brand-new Firestore instance initializes cleanly on the next login
+      window.location.reload();
+    }
+  };
+
+  // Auth loading state
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-[#F8F9F7] dark:bg-[#0E1210] flex flex-col items-center justify-center gap-4">
+        <SpendlyLogo />
+        <p className="text-xs font-medium text-[#647067] dark:text-[#96A399]">
+          Loading your workspace...
+        </p>
+      </div>
+    );
+  }
+
+  // Unauthenticated state
+  if (!user) {
+    return <AuthScreen />;
+  }
+
+  // Email/Password unverified gate
+  if (!user.emailVerified) {
+    return (
+      <VerifyEmailScreen
+        user={user}
+        onVerified={() => setVerificationTick((t) => t + 1)}
+      />
+    );
+  }
+
+  // Inactivity Session Lock gate — unmounts all financial views until re-verified
+  if (sessionLocked) {
+    return (
+      <SessionLockScreen
+        user={user}
+        onUnlocked={() => {
+          unlockSessionState(user.uid);
+          setSessionLocked(false);
+        }}
+        onSignOut={() => void handleSignOut()}
+      />
+    );
+  }
+
+  // Offline / unreachable Firestore recovery screen
+  if (offlineError) {
+    return (
+      <div className="min-h-screen bg-[#F8F9F7] dark:bg-[#0E1210] flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-white dark:bg-[#141A16] rounded-2xl border border-[#EAECE8] dark:border-[#232B25] p-6 space-y-4 shadow-xs">
+          <div className="w-11 h-11 rounded-xl bg-[#FDF3E1] dark:bg-[#2A2213] flex items-center justify-center">
+            <WifiOff className="w-5 h-5 text-[#D97706] dark:text-[#FBBF24]" />
+          </div>
+          <div>
+            <h1 className="font-display text-lg font-bold text-[#181C19] dark:text-[#EDF2EE]">
+              Unable to sync right now
+            </h1>
+            <p className="text-sm text-[#555F57] dark:text-[#A3B0A7] mt-1 leading-relaxed">
+              {offlineError}
+            </p>
+          </div>
+          <div className="flex flex-col sm:flex-row gap-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                setOfflineError(null);
+                setVerificationTick((t) => t + 1);
+              }}
+              className="flex-1 py-2.5 px-4 rounded-xl bg-[#144E2D] hover:bg-[#0E3A21] text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <RefreshCw className="w-4 h-4" />
+              <span>Retry Connection</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              className="py-2.5 px-4 rounded-xl border border-[#E2E6E0] dark:border-[#2A342D] text-sm font-semibold text-[#181C19] dark:text-[#EDF2EE] hover:bg-[#F4F6F3] dark:hover:bg-[#1E2621] flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+              <span>Sign Out</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // First-time onboarding choice for brand-new accounts
+  if (onboardingPending) {
+    const onboardingName =
+      settings.userName && settings.userName !== DEFAULT_SETTINGS.userName
+        ? settings.userName
+        : user.displayName || user.email?.split('@')[0] || 'there';
+
+    const clearOnboardingFlag = () => {
+      try {
+        localStorage.removeItem(`spendly_onboarding_pending_${user.uid}`);
+      } catch {
+        // Ignore storage errors
+      }
+    };
+
+    return (
+      <OnboardingChoiceScreen
+        userName={onboardingName}
+        loadingSample={loadingSampleData}
+        onStartFresh={() => {
+          clearOnboardingFlag();
+          setOnboardingPending(false);
+          setSelectedMonth(getMonthKey(getTodayISO()));
+          showToast('Account ready. Add your first transaction!');
+        }}
+        onTrySampleData={() => {
+          void (async () => {
+            setLoadingSampleData(true);
+            try {
+              await seedDemoDataForUser(user.uid);
+              clearOnboardingFlag();
+              setSelectedMonth('2026-11');
+              setOnboardingPending(false);
+              showToast('Sample data loaded. You can clear it anytime in Settings.');
+            } catch (err) {
+              setAsyncError(err instanceof Error ? err : new Error(String(err)));
+            } finally {
+              setLoadingSampleData(false);
+            }
+          })();
+        }}
+      />
+    );
+  }
+
+  // Firestore mutation handlers
+  const updateSettings = async (next: AppSettings) => {
+    setSettings(next);
+    try {
+      await updateUserSettingsDoc(user.uid, next);
+    } catch (err) {
+      setAsyncError(err instanceof Error ? err : new Error(String(err)));
+    }
+  };
+
+  const handleOpenAddTx = (type: TransactionType = 'expense') => {
+    setEditingTx(null);
+    setTxModalType(type);
+    setTxModalOpen(true);
+  };
+
+  const handleOpenEditTx = (tx: Transaction) => {
+    setEditingTx(tx);
+    setTxModalType(tx.type);
+    setTxModalOpen(true);
+  };
+
+  const handleSaveTx = async (
+    data: Omit<Transaction, 'id' | 'createdAt'>,
+    existingId?: string
+  ) => {
+    try {
+      if (existingId) {
+        await updateTransactionDoc(user.uid, existingId, data);
+        showToast('Transaction updated.');
+      } else {
+        if (txReceiptTimerRef.current) {
+          window.clearTimeout(txReceiptTimerRef.current);
+          txReceiptTimerRef.current = null;
+        }
+        if (txModalCloseTimerRef.current) {
+          window.clearTimeout(txModalCloseTimerRef.current);
+          txModalCloseTimerRef.current = null;
+        }
+
+        const recordedAt = Date.now();
+        const tagline = pickNextFinanceTagline(data.type);
+
+        // Immediately mount opaque overlay ABOVE the modal (zero Home screen flash)
+        setTxReceipt({
+          ...data,
+          recordedAt,
+          tagline,
+          phase: 'processing',
+        });
+
+        // Silently close the modal once the overlay has completely covered the screen
+        txModalCloseTimerRef.current = window.setTimeout(() => {
+          setTxModalOpen(false);
+          setEditingTx(null);
+          txModalCloseTimerRef.current = null;
+        }, 220);
+
+        await Promise.all([
+          createTransactionDoc(user.uid, data),
+          new Promise<void>((resolve) => {
+            window.setTimeout(resolve, 750);
+          }),
+        ]);
+
+        const txMonth = getMonthKey(data.date);
+        if (txMonth !== selectedMonth) {
+          setSelectedMonth(txMonth);
+        }
+
+        setTxReceipt({
+          ...data,
+          recordedAt,
+          tagline,
+          phase: 'confirmed',
+        });
+
+        txReceiptTimerRef.current = window.setTimeout(() => {
+          setTxReceipt((prev) => (prev ? { ...prev, phase: 'details' } : null));
+          txReceiptTimerRef.current = null;
+        }, 1200);
+      }
+    } catch (err) {
+      if (txModalCloseTimerRef.current) {
+        window.clearTimeout(txModalCloseTimerRef.current);
+        txModalCloseTimerRef.current = null;
+      }
+      setTxModalOpen(false);
+      setEditingTx(null);
+      setTxReceipt(null);
+      setAsyncError(err instanceof Error ? err : new Error(String(err)));
+    }
+  };
+
+  const handleTransactionReceiptDone = () => {
+    if (txReceiptTimerRef.current) {
+      window.clearTimeout(txReceiptTimerRef.current);
+      txReceiptTimerRef.current = null;
+    }
+    setTxReceipt(null);
+    handleSelectTab('dashboard');
+  };
+
+  const handleDeleteTx = async (id: string) => {
+    try {
+      await deleteTransactionDoc(user.uid, id);
+      showToast('Transaction deleted.');
+    } catch (err) {
+      setAsyncError(err instanceof Error ? err : new Error(String(err)));
+    }
+  };
+
+  const handleSaveGoal = async (data: Omit<FinancialGoal, 'id'>, existingId?: string) => {
+    try {
+      if (existingId) {
+        await updateGoalDoc(user.uid, existingId, data);
+        showToast('Goal updated.');
+      } else {
+        await createGoalDoc(user.uid, data);
+        showToast('Savings goal created.');
+      }
+    } catch (err) {
+      setAsyncError(err instanceof Error ? err : new Error(String(err)));
+    }
+  };
+
+  const handleDeleteGoal = async (id: string) => {
+    try {
+      await deleteGoalDoc(user.uid, id);
+      showToast('Goal removed.');
+    } catch (err) {
+      setAsyncError(err instanceof Error ? err : new Error(String(err)));
+    }
+  };
+
+  const handleContributeGoal = async (id: string, delta: number) => {
+    const existing = goals.find((g) => g.id === id);
+    if (!existing) return;
+    try {
+      await contributeGoalDoc(user.uid, id, existing.currentAmount + delta);
+      showToast('Contribution added to goal.');
+    } catch (err) {
+      setAsyncError(err instanceof Error ? err : new Error(String(err)));
+    }
+  };
+
+  const handleExportCSV = (list: Transaction[] = transactions, label = 'all') => {
+    if (list.length === 0) {
+      showToast('No transactions available to export.');
+      return;
+    }
+    exportTransactionsToCSV(list, `spendly-transactions-${label}.csv`);
+    showToast(`Exported ${list.length} transaction${list.length === 1 ? '' : 's'} to CSV.`);
+  };
+
+  const handleClearAll = async () => {
+    await clearUserCollections(user.uid);
+    setSelectedMonth(getMonthKey(getTodayISO()));
+    showToast('Account cleared. Ready for fresh entries.');
+  };
+
+  const handleToggleDiscreetMode = (explicitNext?: boolean) => {
+    setDiscreetMode((prev) => {
+      const next = typeof explicitNext === 'boolean' ? explicitNext : !prev;
+      setCurrencyMasking(next);
+      saveDiscreetModeOverride(user.uid, next);
+      return next;
+    });
+  };
+
+  const providerIds = user.providerData.map((p) => p.providerId);
+  const hasPasswordProvider = providerIds.includes('password');
+  const hasGoogleProvider = providerIds.includes('google.com');
+
+  const handleDeleteAccount = async (reauthPassword?: string): Promise<void> => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      throw new Error('An active internet connection is required to permanently delete your account.');
+    }
+
+    // Step 1: Re-authenticate FIRST before deleting any user data
+    try {
+      if (reauthPassword && hasPasswordProvider) {
+        if (!user.email) {
+          throw new Error('Account email is unavailable for password verification.');
+        }
+        const cred = EmailAuthProvider.credential(user.email, reauthPassword);
+        await reauthenticateWithCredential(user, cred);
+      } else if (hasGoogleProvider) {
+        await reauthenticateWithPopup(user, googleProvider);
+      } else if (hasPasswordProvider) {
+        throw new Error('Please enter your account password to verify your identity.');
+      } else {
+        throw new Error('Please sign out and sign in again before deleting your account.');
+      }
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code: string }).code)
+          : '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        throw new Error('Identity verification was cancelled. Your account was not deleted.');
+      }
+      if (code) {
+        throw new Error(mapReauthError(err));
+      }
+      throw err instanceof Error
+        ? err
+        : new Error('Unable to verify your identity. Your account was not deleted.');
+    }
+
+    // Step 2: Delete all Firestore user data (transactions, goals, and profile doc) in safe batches
+    await deleteAccountData(user.uid);
+
+    // Step 3: Delete Firebase Authentication user ONLY after Firestore data wipe completes
+    try {
+      await deleteUser(user);
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code: string }).code)
+          : '';
+      throw new Error(
+        code
+          ? mapReauthError(err)
+          : 'Your data was cleared, but your sign-in account could not be removed. Please try again.'
+      );
+    }
+
+    // Step 4: Detach listeners, purge local storage, clear Firestore cache, and reload cleanly
+    signingOutRef.current = true;
+    try {
+      detachActiveListeners();
+      clearAllUserLocalStorage();
+      setTransactions([]);
+      setGoals([]);
+      setDiscreetMode(false);
+      setCurrencyMasking(false);
+      await clearLocalFirestoreCache();
+    } finally {
+      window.location.reload();
+    }
+  };
+
+  const handleSelectTab = (tab: NavTab) => {
+    if (tab !== 'notifications') {
+      previousTabRef.current = tab;
+    }
+    setActiveTab(tab);
+  };
+
+  const handleToggleNotifications = () => {
+    if (activeTab === 'notifications') {
+      setActiveTab(previousTabRef.current || 'dashboard');
+    } else {
+      previousTabRef.current = activeTab;
+      setActiveTab('notifications');
+    }
+  };
+
+  const handleDismissNotification = (id: string) => {
+    setDismissedNotifIds((prev) => {
+      if (prev.includes(id)) return prev;
+      const next = [...prev, id];
+      saveDismissedNotificationIds(next);
+      return next;
+    });
+  };
+
+  const handleClearAllNotifications = () => {
+    const next = Array.from(
+      new Set([...dismissedNotifIds, ...allNotifications.map((n) => n.id)])
+    );
+    setDismissedNotifIds(next);
+    saveDismissedNotificationIds(next);
+  };
+
+  const handleRestoreNotifications = () => {
+    setDismissedNotifIds([]);
+    saveDismissedNotificationIds([]);
+  };
+
+  return (
+    <div className="min-h-screen flex bg-[#F8F9F7] dark:bg-[#0E1210] text-[#181C19] dark:text-[#EDF2EE]">
+      <Sidebar
+        activeTab={activeTab}
+        onSelectTab={handleSelectTab}
+        onOpenBudgetModal={() => setBudgetModalOpen(true)}
+        monthlyBudget={settings.monthlyBudget}
+        currency={settings.currency}
+      />
+
+      <div className="flex-1 flex flex-col min-w-0 pb-20 lg:pb-0">
+        <Header
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          onSearchSubmit={() => handleSelectTab('transactions')}
+          userName={settings.userName}
+          userEmail={user.email}
+          userPhotoUrl={
+            user.photoURL ||
+            user.providerData?.find((p) => Boolean(p?.photoURL))?.photoURL ||
+            null
+          }
+          theme={settings.theme}
+          onToggleTheme={() =>
+            void updateSettings({
+              ...settings,
+              theme: settings.theme === 'dark' ? 'light' : 'dark',
+            })
+          }
+          discreetMode={discreetMode}
+          onToggleDiscreetMode={() => handleToggleDiscreetMode()}
+          onNavigate={handleSelectTab}
+          onSignOut={() => void handleSignOut()}
+          notificationCount={unseenNotifications.length}
+          hasWarningNotification={hasWarningNotification}
+          isNotificationsActive={activeTab === 'notifications'}
+          onToggleNotifications={handleToggleNotifications}
+        />
+
+        {showOfflineNotice && !isOnline && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="fixed top-[62px] sm:top-[74px] left-3.5 right-3.5 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:max-w-lg z-40 pointer-events-none no-print animate-tab-enter"
+          >
+            <div className="bg-[#FDF3E1] dark:bg-[#231D11] border border-[#F2DCBA] dark:border-[#3A2E17] rounded-xl px-3.5 py-2.5 shadow-md flex items-center justify-center gap-2 text-xs font-medium text-[#8A4F08] dark:text-[#FCD34D]">
+              <WifiOff className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                Offline mode — changes save on this device and sync automatically when online.
+              </span>
+            </div>
+          </div>
+        )}
+
+        <main className="flex-1 px-4 sm:px-6 lg:px-8 py-4 sm:py-6 max-w-[1360px] w-full mx-auto">
+          {!firestoreReady ? (
+            <div className="space-y-4 sm:space-y-6 animate-pulse">
+              <div className="h-10 sm:h-12 w-56 sm:w-64 rounded-xl bg-[#EAECE8] dark:bg-[#1A221D]" />
+              <div className="sm:hidden space-y-2.5">
+                <div className="h-32 rounded-2xl bg-[#EAECE8] dark:bg-[#1A221D]" />
+                <div className="grid grid-cols-3 gap-2">
+                  {[0, 1, 2].map((i) => (
+                    <div key={i} className="h-24 rounded-2xl bg-[#EAECE8] dark:bg-[#1A221D]" />
+                  ))}
+                </div>
+              </div>
+              <div className="hidden sm:grid sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                {[0, 1, 2, 3].map((i) => (
+                  <div
+                    key={i}
+                    className="h-32 rounded-2xl bg-[#EAECE8] dark:bg-[#1A221D]"
+                  />
+                ))}
+              </div>
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
+                <div className="lg:col-span-8 h-52 sm:h-64 rounded-2xl bg-[#EAECE8] dark:bg-[#1A221D]" />
+                <div className="lg:col-span-4 h-14 sm:h-64 rounded-2xl bg-[#EAECE8] dark:bg-[#1A221D]" />
+              </div>
+            </div>
+          ) : (
+            <div key={activeTab} className="animate-tab-enter">
+              {activeTab === 'dashboard' && (
+                <div className="space-y-3.5 sm:space-y-6">
+                  {/* Mobile Welcome Header */}
+                  <div className="sm:hidden min-w-0">
+                    <h1 className="font-display text-[21px] font-bold tracking-tight text-[#181C19] dark:text-[#EDF2EE] leading-tight truncate">
+                      Welcome back, {settings.userName}!
+                    </h1>
+                    <p className="text-[13px] text-[#647067] dark:text-[#96A399] mt-0.5">
+                      Let&apos;s keep track of your finances.
+                    </p>
+                  </div>
+
+                  {/* Desktop Welcome Header + Month Selector */}
+                  <div className="hidden sm:flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <h1 className="font-display text-[28px] font-bold tracking-tight text-[#181C19] dark:text-[#EDF2EE] leading-tight truncate">
+                        Welcome back, {settings.userName}!
+                      </h1>
+                      <p className="text-[14px] text-[#647067] dark:text-[#96A399] mt-1">
+                        Here&apos;s your spending summary for this month.
+                      </p>
+                    </div>
+
+                    {/* Month Selector Dropdown */}
+                    <div className="relative shrink-0" ref={monthMenuRef}>
+                      <button
+                        type="button"
+                        onClick={() => setMonthMenuOpen((prev) => !prev)}
+                        aria-haspopup="listbox"
+                        aria-expanded={monthMenuOpen}
+                        className="inline-flex items-center gap-2.5 h-10 px-4 rounded-xl bg-white dark:bg-[#151B17] border border-[#E2E6E0] dark:border-[#242D27] text-[13.5px] font-medium text-[#181C19] dark:text-[#EDF2EE] hover:bg-[#FAFBF9] dark:hover:bg-[#1B231E] transition-colors cursor-pointer whitespace-nowrap shadow-2xs"
+                      >
+                        <Calendar className="w-4 h-4 text-[#4A554D] dark:text-[#96A399]" />
+                        <span>{formatMonthLabel(selectedMonth)}</span>
+                        <ChevronDown className="w-4 h-4 text-[#6B756D]" />
+                      </button>
+
+                      {monthMenuOpen && (
+                        <div
+                          role="listbox"
+                          aria-label="Select month"
+                          className="absolute right-0 mt-2 w-52 bg-white dark:bg-[#161D18] rounded-xl border border-[#E5E8E3] dark:border-[#263029] shadow-lg py-1.5 z-30"
+                        >
+                          {availableMonths.map((monthKey) => {
+                            const active = monthKey === selectedMonth;
+                            return (
+                              <button
+                                key={monthKey}
+                                type="button"
+                                role="option"
+                                aria-selected={active}
+                                onClick={() => {
+                                  setSelectedMonth(monthKey);
+                                  setMonthMenuOpen(false);
+                                }}
+                                className={`w-full text-left px-4 py-2 text-sm transition-colors cursor-pointer ${
+                                  active
+                                    ? 'bg-[#E7F1E9] dark:bg-[#1A3323] text-[#144E2D] dark:text-[#6EE7B7] font-semibold'
+                                    : 'text-[#2D332F] dark:text-[#C5D1C8] hover:bg-[#F4F6F3] dark:hover:bg-[#1E2621]'
+                                }`}
+                              >
+                                {formatMonthLabel(monthKey)}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Financial Summary Cards */}
+                  <SummaryCards
+                    metrics={monthMetrics}
+                    currency={settings.currency}
+                  />
+
+                  {/* Middle Row: Spending Overview + Financial Insight */}
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 sm:gap-5 items-stretch">
+                    <div className="lg:col-span-8">
+                      <SpendingOverview
+                        totalSpent={spendingBreakdown.totalSpent}
+                        items={spendingBreakdown.items}
+                        range={overviewRange}
+                        onRangeChange={setOverviewRange}
+                        currency={settings.currency}
+                        onAddExpense={() => handleOpenAddTx('expense')}
+                      />
+                    </div>
+                    <div className="lg:col-span-4 flex">
+                      <div className="w-full flex flex-col">
+                        <InsightPanel
+                          insight={financialInsight}
+                          onViewDetails={() => setActiveTab('analytics')}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Bottom Row: Recent Transactions + Desktop Quick Actions */}
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 sm:gap-5 items-start">
+                    <div className="lg:col-span-8">
+                      <RecentTransactions
+                        transactions={dashboardRecentTransactions}
+                        currency={settings.currency}
+                        onViewAll={() => setActiveTab('transactions')}
+                        onEdit={handleOpenEditTx}
+                        onDelete={(id) => void handleDeleteTx(id)}
+                        onAddFirst={() => handleOpenAddTx('expense')}
+                      />
+                    </div>
+                    <div className="hidden lg:block lg:col-span-4">
+                      <QuickActions
+                        onAddExpense={() => handleOpenAddTx('expense')}
+                        onAddIncome={() => handleOpenAddTx('income')}
+                        onSetGoal={() => {
+                          setEditingGoal(null);
+                          setGoalModalOpen(true);
+                        }}
+                        onExportData={() => handleExportCSV(transactions, 'all')}
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {activeTab === 'transactions' && (
+                <TransactionsView
+                  transactions={transactions}
+                  currency={settings.currency}
+                  searchQuery={searchQuery}
+                  onSearchChange={setSearchQuery}
+                  availableMonths={availableMonths}
+                  onAddTransaction={(t) => handleOpenAddTx(t || 'expense')}
+                  onEditTransaction={handleOpenEditTx}
+                  onDeleteTransaction={(id) => void handleDeleteTx(id)}
+                />
+              )}
+
+              {activeTab === 'analytics' && (
+                <AnalyticsView
+                  transactions={transactions}
+                  selectedMonth={selectedMonth}
+                  currency={settings.currency}
+                  onAddTransaction={() => handleOpenAddTx('expense')}
+                />
+              )}
+
+              {activeTab === 'goals' && (
+                <GoalsView
+                  goals={goals}
+                  currency={settings.currency}
+                  monthlyBudget={settings.monthlyBudget}
+                  currentMonthExpenses={monthMetrics.totalExpenses}
+                  onOpenBudgetModal={() => setBudgetModalOpen(true)}
+                  onAddGoal={() => {
+                    setEditingGoal(null);
+                    setGoalModalOpen(true);
+                  }}
+                  onEditGoal={(goal) => {
+                    setEditingGoal(goal);
+                    setGoalModalOpen(true);
+                  }}
+                  onDeleteGoal={(id) => void handleDeleteGoal(id)}
+                  onContributeGoal={(id, delta) => void handleContributeGoal(id, delta)}
+                />
+              )}
+
+              {activeTab === 'reports' && (
+                <ReportsView
+                  transactions={transactions}
+                  selectedMonth={selectedMonth}
+                  availableMonths={availableMonths}
+                  onSelectMonth={setSelectedMonth}
+                  currency={settings.currency}
+                  onExportMonthCSV={(list, month) => handleExportCSV(list, month)}
+                  onExportAllCSV={() => handleExportCSV(transactions, 'all')}
+                />
+              )}
+
+              {activeTab === 'notifications' && (
+                <NotificationsView
+                  notifications={visibleNotifications}
+                  dismissedCount={dismissedNotifCount}
+                  onDismiss={handleDismissNotification}
+                  onClearAll={handleClearAllNotifications}
+                  onRestore={handleRestoreNotifications}
+                  onBack={() => setActiveTab(previousTabRef.current || 'dashboard')}
+                />
+              )}
+
+              {activeTab === 'settings' && (
+                <SettingsView
+                  settings={settings}
+                  userUid={user.uid}
+                  userEmail={user.email}
+                  userPhotoUrl={
+                    user.photoURL ||
+                    user.providerData?.find((p) => Boolean(p?.photoURL))?.photoURL ||
+                    null
+                  }
+                  hasPasswordProvider={hasPasswordProvider}
+                  hasGoogleProvider={hasGoogleProvider}
+                  discreetMode={discreetMode}
+                  currentMonthExpenses={monthMetrics.totalExpenses}
+                  transactionCount={transactions.length}
+                  onUpdateSettings={(next) => {
+                    void updateSettings(next);
+                  }}
+                  onToggleDiscreetMode={(next) => handleToggleDiscreetMode(next)}
+                  onExportCSV={() => handleExportCSV(transactions, 'backup')}
+                  onClearAllData={handleClearAll}
+                  onDeleteAccount={handleDeleteAccount}
+                  onSignOut={() => void handleSignOut()}
+                />
+              )}
+            </div>
+          )}
+        </main>
+      </div>
+
+      {/* Modals */}
+      <TransactionModal
+        isOpen={txModalOpen}
+        initialType={txModalType}
+        editingTransaction={editingTx}
+        defaultDate={defaultTxDate}
+        onClose={() => {
+          setTxModalOpen(false);
+          setEditingTx(null);
+        }}
+        onSave={(data, existingId) => void handleSaveTx(data, existingId)}
+      />
+
+      <GoalModal
+        isOpen={goalModalOpen}
+        editingGoal={editingGoal}
+        onClose={() => {
+          setGoalModalOpen(false);
+          setEditingGoal(null);
+        }}
+        onSave={(data, existingId) => void handleSaveGoal(data, existingId)}
+      />
+
+      <BudgetModal
+        isOpen={budgetModalOpen}
+        currentBudget={settings.monthlyBudget}
+        currentMonthExpenses={monthMetrics.totalExpenses}
+        currency={settings.currency}
+        onClose={() => setBudgetModalOpen(false)}
+        onSave={(budget) => {
+          void updateSettings({ ...settings, monthlyBudget: budget });
+          showToast('Monthly budget updated.');
+        }}
+      />
+
+      {/* Google Pay Style Animated Transaction Confirmation */}
+      <TransactionSuccessOverlay
+        receipt={txReceipt}
+        currency={settings.currency}
+        isOnline={isOnline}
+        onDone={handleTransactionReceiptDone}
+      />
+
+      {/* Mobile Floating Quick Add Button (outside animated container so fixed positioning stays anchored to viewport) */}
+      {firestoreReady && activeTab === 'dashboard' && (
+        <button
+          type="button"
+          onClick={() => handleOpenAddTx('expense')}
+          aria-label="Add Transaction"
+          className="lg:hidden fixed right-4 bottom-[calc(72px+env(safe-area-inset-bottom))] z-20 w-[52px] h-[52px] rounded-full bg-[#144E2D] hover:bg-[#0E3A21] dark:bg-[#1E6B3F] text-white shadow-lg flex items-center justify-center active:scale-95 transition-transform cursor-pointer no-print"
+        >
+          <Plus className="w-6 h-6" />
+        </button>
+      )}
+
+      {/* Toast Notification */}
+      {toastMessage && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-[68px] lg:bottom-6 left-3.5 right-3.5 sm:left-auto sm:right-6 z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl bg-[#144E2D] text-white text-xs sm:text-sm font-medium shadow-lg no-print"
+        >
+          <CheckCircle2 className="w-4 h-4 text-[#4ADE80] shrink-0" />
+          <span>{toastMessage}</span>
+        </div>
+      )}
+    </div>
+  );
+}
