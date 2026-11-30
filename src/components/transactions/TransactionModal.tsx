@@ -10,6 +10,7 @@ import {
   TransactionType,
 } from '../../types/finance';
 import { getTodayISO } from '../../utils/finance';
+import { unlockTransactionAudio } from '../../utils/sound';
 
 type ModalTab = TransactionType | 'calculator';
 
@@ -414,6 +415,9 @@ const TransactionModalContent: React.FC<Omit<TransactionModalProps, 'isOpen'>> =
 
     submittingRef.current = true;
     setIsSubmitting(true);
+    if (!editingTransaction) {
+      unlockTransactionAudio();
+    }
     void Promise.resolve(
       onSave(
         {
@@ -438,7 +442,7 @@ const TransactionModalContent: React.FC<Omit<TransactionModalProps, 'isOpen'>> =
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/50 sm:bg-black/45 sm:backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4 animate-modal-backdrop"
+      className="fixed inset-0 z-50 bg-black/50 sm:bg-black/45 sm:backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4 animate-modal-backdrop touch-manipulation"
       role="dialog"
       aria-modal="true"
       aria-labelledby="tx-modal-title"
@@ -447,7 +451,7 @@ const TransactionModalContent: React.FC<Omit<TransactionModalProps, 'isOpen'>> =
       }}
     >
       <div
-        className="w-full max-w-lg bg-white dark:bg-[#151B17] rounded-t-2xl sm:rounded-2xl border-t sm:border border-[#EAECE8] dark:border-[#263029] shadow-xl overflow-hidden animate-modal-sheet"
+        className="w-full max-w-lg bg-white dark:bg-[#151B17] rounded-t-2xl sm:rounded-2xl border-t sm:border border-[#EAECE8] dark:border-[#263029] sm:shadow-xl overflow-hidden [contain:layout_style] animate-modal-sheet"
         onClick={(e) => e.stopPropagation()}
       >
               <div className="sm:hidden flex justify-center pt-2.5 pb-0.5">
@@ -472,7 +476,7 @@ const TransactionModalContent: React.FC<Omit<TransactionModalProps, 'isOpen'>> =
 
               <form
                 onSubmit={handleSubmit}
-                className="p-4 sm:p-6 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:pb-6 space-y-3.5 sm:space-y-4 max-h-[85vh] sm:max-h-[82vh] overflow-y-auto"
+                className="p-4 sm:p-6 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:pb-6 space-y-3.5 sm:space-y-4 max-h-[85vh] sm:max-h-[82vh] overflow-y-auto overscroll-contain"
               >
                 {/* Type & Calculator Switcher */}
                 <div>

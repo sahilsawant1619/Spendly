@@ -81,7 +81,7 @@
 @keyframes modalSheetIn {
   from {
     opacity: 0;
-    transform: translate3d(0, 14px, 0);
+    transform: translate3d(0, 8px, 0);
   }
   to {
     opacity: 1;
@@ -89,26 +89,71 @@
   }
 }
 
+@keyframes overlayFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes orbitSpinCW {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes orbitSpinCCW {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(-360deg);
+  }
+}
+
 .animate-modal-backdrop {
-  animation: modalBackdropIn 120ms ease-out both;
+  animation: modalBackdropIn 90ms ease-out both;
 }
 
 .animate-modal-sheet {
-  animation: modalSheetIn 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
-  will-change: transform, opacity;
+  animation: modalSheetIn 110ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.animate-overlay-in {
+  animation: overlayFadeIn 120ms ease-out both;
+}
+
+.animate-orbit-cw {
+  animation: orbitSpinCW 1.05s linear infinite;
+}
+
+.animate-orbit-cw-slow {
+  animation: orbitSpinCW 24s linear infinite;
+}
+
+.animate-orbit-ccw-slow {
+  animation: orbitSpinCCW 5.5s linear infinite;
 }
 
 @media (max-width: 1023px) {
   .animate-tab-enter {
-    animation: tabFadeInMobile 160ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
-    will-change: transform, opacity;
+    animation: tabFadeInMobile 140ms cubic-bezier(0.2, 0, 0, 1) backwards;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .animate-tab-enter,
   .animate-modal-backdrop,
-  .animate-modal-sheet {
+  .animate-modal-sheet,
+  .animate-overlay-in,
+  .animate-orbit-cw,
+  .animate-orbit-cw-slow,
+  .animate-orbit-ccw-slow {
     animation: none !important;
   }
 }

@@ -1,4 +1,4 @@
-import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import React, { startTransition, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   deleteUser,
   EmailAuthProvider,
@@ -395,12 +395,12 @@ export default function App() {
 
     const handleActivity = () => {
       const now = Date.now();
-      // Throttle localStorage writes to once every 2 seconds while always resetting the idle timer
+      // Throttle localStorage writes and timer resets to once every 2 seconds
       if (now - lastRecorded >= 2000) {
         lastRecorded = now;
         recordSessionActivity(uid, now);
+        scheduleTimer();
       }
-      scheduleTimer();
     };
 
     const handleVisibilityOrFocus = () => {
@@ -413,7 +413,6 @@ export default function App() {
 
     const activityEvents: (keyof WindowEventMap)[] = [
       'pointerdown',
-      'pointermove',
       'keydown',
       'touchstart',
       'scroll',
@@ -532,16 +531,18 @@ export default function App() {
           userUid,
           (txs) => {
             if (!cancelled) {
-              setTransactions(txs);
-              if (txs.length > 0) {
-                try {
-                  localStorage.removeItem(pendingKey);
-                } catch {
-                  // Ignore storage errors
+              startTransition(() => {
+                setTransactions(txs);
+                if (txs.length > 0) {
+                  try {
+                    localStorage.removeItem(pendingKey);
+                  } catch {
+                    // Ignore storage errors
+                  }
+                  setOnboardingPending(false);
                 }
-                setOnboardingPending(false);
-              }
-              setFirestoreReady(true);
+                setFirestoreReady(true);
+              });
             }
           },
           (err) => {
@@ -918,17 +919,21 @@ export default function App() {
           phase: 'processing',
         });
 
-        // Silently close the modal once the overlay has completely covered the screen
+        // Silently close the modal and start the Firestore write right after the overlay fade-in completes
         txModalCloseTimerRef.current = window.setTimeout(() => {
           setTxModalOpen(false);
           setEditingTx(null);
           txModalCloseTimerRef.current = null;
-        }, 220);
+        }, 140);
+
+        await new Promise<void>((resolve) => {
+          window.setTimeout(resolve, 130);
+        });
 
         await Promise.all([
           createTransactionDoc(uid, data),
           new Promise<void>((resolve) => {
-            window.setTimeout(resolve, 750);
+            window.setTimeout(resolve, 620);
           }),
         ]);
 
@@ -1636,7 +1641,7 @@ export default function App() {
           type="button"
           onClick={handleOpenExpense}
           aria-label="Add Transaction"
-          className="lg:hidden fixed right-4 bottom-[calc(72px+env(safe-area-inset-bottom))] z-20 w-[52px] h-[52px] rounded-full bg-[#144E2D] hover:bg-[#0E3A21] dark:bg-[#1E6B3F] text-white shadow-lg flex items-center justify-center active:scale-95 transition-transform cursor-pointer no-print"
+          className="lg:hidden fixed right-4 bottom-[calc(72px+env(safe-area-inset-bottom))] z-20 w-[52px] h-[52px] rounded-full bg-[#144E2D] hover:bg-[#0E3A21] dark:bg-[#1E6B3F] text-white shadow-lg flex items-center justify-center active:scale-95 transition-transform cursor-pointer touch-manipulation no-print"
         >
           <Plus className="w-6 h-6" />
         </button>

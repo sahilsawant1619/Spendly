@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import { Check, Lightbulb, TrendingUp } from 'lucide-react';
 import {
@@ -10,6 +10,7 @@ import {
 import { getCategoryMeta } from '../../utils/categories';
 import { useDiscreetMode } from '../../utils/discreetContext';
 import { formatShortDate, formatSignedCurrency } from '../../utils/finance';
+import { playTransactionSuccessChime } from '../../utils/sound';
 
 export interface CompletedTransactionReceipt {
   title: string;
@@ -31,7 +32,7 @@ interface TransactionSuccessOverlayProps {
   onDone: () => void;
 }
 
-const BURST_ANGLES = [0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330];
+const BURST_ANGLES = [0, 45, 90, 135, 180, 225, 270, 315];
 
 const SPARKLE_MOTES = [
   { x: -46, y: -34, size: 11, delay: 0.2, tone: 'gold' as const },
@@ -144,6 +145,7 @@ export const TransactionSuccessOverlay: React.FC<TransactionSuccessOverlayProps>
 }) => {
   useDiscreetMode();
   const [showSavedPopup, setShowSavedPopup] = useState(false);
+  const chimePlayedForRef = useRef<number | null>(null);
 
   // Lock background scroll while overlay is open
   useEffect(() => {
@@ -155,9 +157,13 @@ export const TransactionSuccessOverlay: React.FC<TransactionSuccessOverlayProps>
     };
   }, [Boolean(receipt)]);
 
-  // Subtle mobile haptic pulse when confirmation checkmark pops
+  // Subtle mobile haptic pulse + GPay-style confirmation chime when checkmark pops
   useEffect(() => {
     if (receipt?.phase !== 'confirmed') return;
+    if (chimePlayedForRef.current !== receipt.recordedAt) {
+      chimePlayedForRef.current = receipt.recordedAt;
+      playTransactionSuccessChime(receipt.type);
+    }
     try {
       if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
         navigator.vibrate([16, 36, 20]);
@@ -165,7 +171,7 @@ export const TransactionSuccessOverlay: React.FC<TransactionSuccessOverlayProps>
     } catch {
       // Ignore vibration errors
     }
-  }, [receipt?.phase]);
+  }, [receipt?.phase, receipt?.recordedAt, receipt?.type]);
 
   // Show floating "Saved to your Spendly account" pop-up for 2 seconds when details appear
   useEffect(() => {
@@ -201,20 +207,16 @@ export const TransactionSuccessOverlay: React.FC<TransactionSuccessOverlayProps>
   const isConfirmedOrDetails =
     receipt?.phase === 'confirmed' || receipt?.phase === 'details';
 
+  if (!receipt) return null;
+
   return (
     <MotionConfig reducedMotion="user">
-      <AnimatePresence>
-        {receipt && (
-          <motion.div
+          <div
             key="tx-success-overlay"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.18, ease: 'easeOut' }}
             role="dialog"
             aria-modal="true"
             aria-label="Transaction confirmation"
-            className="fixed inset-0 z-[70] bg-[#F8F9F7] dark:bg-[#0E1210] text-[#181C19] dark:text-[#EDF2EE] flex flex-col overflow-y-auto"
+            className="fixed inset-0 z-[70] bg-[#F8F9F7] dark:bg-[#0E1210] text-[#181C19] dark:text-[#EDF2EE] flex flex-col overflow-y-auto animate-overlay-in [contain:layout_style]"
           >
             {/* Floating 2-second Saved Pop-up Toast (takes zero layout space) */}
             <AnimatePresence>
@@ -249,29 +251,20 @@ export const TransactionSuccessOverlay: React.FC<TransactionSuccessOverlayProps>
               >
                 <div className="relative flex items-center justify-center w-32 h-32">
                   {/* Processing Stage: Dual-Orbital Precision Rings + Subtle Spendly Core */}
-                  <motion.div
-                    initial={{ opacity: 0, scale: 0.84 }}
-                    animate={
-                      isProcessing
-                        ? { opacity: 1, scale: 1 }
-                        : { opacity: 0, scale: 0.72 }
-                    }
-                    transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
-                    className="absolute inset-0 flex items-center justify-center pointer-events-none"
+                  <div
+                    className={`absolute inset-0 flex items-center justify-center pointer-events-none transition-all duration-300 ease-out ${
+                      isProcessing ? 'opacity-100 scale-100' : 'opacity-0 scale-75'
+                    }`}
                   >
                     {/* Soft Breathing Emerald Aura (radial gradient avoids mobile blur-xl rasterization) */}
-                    <motion.div
-                      animate={{ scale: [0.92, 1.12, 0.92], opacity: [0.3, 0.55, 0.3] }}
-                      transition={{ repeat: Infinity, duration: 1.8, ease: 'easeInOut' }}
-                      className="absolute w-28 h-28 rounded-full bg-[radial-gradient(circle,rgba(22,163,74,0.24)_0%,transparent_70%)] dark:bg-[radial-gradient(circle,rgba(52,211,153,0.24)_0%,transparent_70%)]"
+                    <div
+                      className="absolute w-28 h-28 rounded-full opacity-45 bg-[radial-gradient(circle,rgba(22,163,74,0.24)_0%,transparent_70%)] dark:bg-[radial-gradient(circle,rgba(52,211,153,0.24)_0%,transparent_70%)]"
                     />
 
-                    {/* Outer Counter-Rotating Hairline Precision Ring */}
-                    <motion.svg
+                    {/* Outer Counter-Rotating Hairline Precision Ring (GPU CSS spin) */}
+                    <svg
                       viewBox="0 0 100 100"
-                      className="absolute w-[92px] h-[92px] text-[#144E2D]/30 dark:text-[#6EE7B7]/30"
-                      animate={{ rotate: -360 }}
-                      transition={{ repeat: Infinity, duration: 5.5, ease: 'linear' }}
+                      className="absolute w-[92px] h-[92px] text-[#144E2D]/30 dark:text-[#6EE7B7]/30 animate-orbit-ccw-slow"
                       fill="none"
                       aria-hidden="true"
                     >
@@ -284,27 +277,19 @@ export const TransactionSuccessOverlay: React.FC<TransactionSuccessOverlayProps>
                         strokeDasharray="4 7"
                         strokeLinecap="round"
                       />
-                    </motion.svg>
+                    </svg>
 
-                    {/* Primary Orbital Sweep Ring + Glowing Leading Dot */}
+                    {/* Primary Orbital Sweep Ring + Glowing Leading Dot (GPU CSS spin) */}
                     <div className="relative w-20 h-20 flex items-center justify-center">
                       <div className="w-20 h-20 rounded-full border-[2.5px] border-[#DCECE0] dark:border-[#1E3326]" />
-                      <motion.div
-                        animate={{ rotate: 360 }}
-                        transition={{
-                          repeat: Infinity,
-                          duration: 1.05,
-                          ease: 'linear',
-                        }}
-                        className="absolute inset-0 rounded-full border-[2.5px] border-transparent border-t-[#16A34A] border-r-[#16A34A]/40 dark:border-t-[#4ADE80] dark:border-r-[#4ADE80]/40"
+                      <div
+                        className="absolute inset-0 rounded-full border-[2.5px] border-transparent border-t-[#16A34A] border-r-[#16A34A]/40 dark:border-t-[#4ADE80] dark:border-r-[#4ADE80]/40 animate-orbit-cw"
                       >
-                        <span className="absolute -top-[3px] left-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-[#16A34A] dark:bg-[#6EE7B7] shadow-[0_0_8px_rgba(22,163,74,0.75)]" />
-                      </motion.div>
+                        <span className="absolute -top-[3px] left-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-[#16A34A] dark:bg-[#6EE7B7]" />
+                      </div>
 
-                      {/* Minimal Center Spendly Leaf Pulse */}
-                      <motion.div
-                        animate={{ scale: [0.94, 1.04, 0.94], opacity: [0.75, 1, 0.75] }}
-                        transition={{ repeat: Infinity, duration: 1.4, ease: 'easeInOut' }}
+                      {/* Minimal Center Spendly Leaf */}
+                      <div
                         className="w-9 h-9 rounded-full bg-[#E7F1E9] dark:bg-[#16291E] flex items-center justify-center"
                       >
                         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -319,9 +304,9 @@ export const TransactionSuccessOverlay: React.FC<TransactionSuccessOverlayProps>
                             strokeLinecap="round"
                           />
                         </svg>
-                      </motion.div>
+                      </div>
                     </div>
-                  </motion.div>
+                  </div>
 
                   {/* Confirmed Stage: Luxury Fintech Medallion, Orbiting Halo, Sparkles & Specular Sheen */}
                   {isConfirmedOrDetails && (
@@ -329,26 +314,22 @@ export const TransactionSuccessOverlay: React.FC<TransactionSuccessOverlayProps>
                       {/* Soft Layered Ambient Glow Halo */}
                       <motion.div
                         aria-hidden="true"
-                        initial={{ scale: 0.4, opacity: 0 }}
+                        initial={{ scale: 0.45, opacity: 0 }}
                         animate={{
-                          scale: isDetails ? [1, 1.08, 1] : 1.25,
-                          opacity: isDetails ? [0.22, 0.34, 0.22] : 0.48,
+                          scale: isDetails ? 1.02 : 1.2,
+                          opacity: isDetails ? 0.28 : 0.45,
                         }}
-                        transition={
-                          isDetails
-                            ? { repeat: Infinity, duration: 3.6, ease: 'easeInOut' }
-                            : { duration: 0.7, ease: [0.16, 1, 0.3, 1] }
-                        }
+                        transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
                         className="absolute w-28 h-28 rounded-full bg-[radial-gradient(circle,rgba(22,163,74,0.28)_0%,rgba(212,175,55,0.12)_48%,transparent_72%)] dark:bg-[radial-gradient(circle,rgba(52,211,153,0.26)_0%,rgba(253,230,138,0.1)_48%,transparent_72%)] pointer-events-none"
                       />
 
                       {/* Silk Concentric Ripple Wave 1 (Soft Fill) */}
                       <motion.span
                         aria-hidden="true"
-                        initial={{ scale: 0.72, opacity: 0.44 }}
-                        animate={{ scale: 2.35, opacity: 0 }}
+                        initial={{ scale: 0.72, opacity: 0.4 }}
+                        animate={{ scale: 2.15, opacity: 0 }}
                         transition={{
-                          duration: 0.96,
+                          duration: 0.85,
                           ease: [0.16, 1, 0.3, 1],
                         }}
                         className="absolute w-20 h-20 rounded-full bg-[#16A34A]/30 dark:bg-[#4ADE80]/25 pointer-events-none"
@@ -357,30 +338,17 @@ export const TransactionSuccessOverlay: React.FC<TransactionSuccessOverlayProps>
                       {/* Silk Concentric Ripple Wave 2 (Crisp Emerald Hairline) */}
                       <motion.span
                         aria-hidden="true"
-                        initial={{ scale: 0.78, opacity: 0.55 }}
-                        animate={{ scale: 2.05, opacity: 0 }}
+                        initial={{ scale: 0.8, opacity: 0.5 }}
+                        animate={{ scale: 1.95, opacity: 0 }}
                         transition={{
-                          duration: 0.88,
-                          delay: 0.12,
+                          duration: 0.8,
+                          delay: 0.1,
                           ease: [0.16, 1, 0.3, 1],
                         }}
                         className="absolute w-20 h-20 rounded-full border-[1.5px] border-[#16A34A]/55 dark:border-[#6EE7B7]/50 pointer-events-none"
                       />
 
-                      {/* Silk Concentric Ripple Wave 3 (Delicate Champagne Echo) */}
-                      <motion.span
-                        aria-hidden="true"
-                        initial={{ scale: 0.84, opacity: 0.45 }}
-                        animate={{ scale: 2.45, opacity: 0 }}
-                        transition={{
-                          duration: 1.05,
-                          delay: 0.24,
-                          ease: [0.16, 1, 0.3, 1],
-                        }}
-                        className="absolute w-20 h-20 rounded-full border border-[#D4AF37]/45 dark:border-[#FDE68A]/35 pointer-events-none"
-                      />
-
-                      {/* Continuously Orbiting Fine Horology-Style Precision Ring */}
+                      {/* Continuously Orbiting Fine Horology-Style Precision Ring (GPU CSS spin) */}
                       <motion.div
                         aria-hidden="true"
                         initial={{ scale: 0.65, opacity: 0 }}
@@ -388,14 +356,12 @@ export const TransactionSuccessOverlay: React.FC<TransactionSuccessOverlayProps>
                           scale: isDetails ? 0.9 : 1,
                           opacity: isDetails ? 0.75 : 0.9,
                         }}
-                        transition={{ duration: 0.55, delay: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                        transition={{ duration: 0.5, delay: 0.15, ease: [0.22, 1, 0.36, 1] }}
                         className="absolute inset-0 flex items-center justify-center pointer-events-none"
                       >
-                        <motion.svg
+                        <svg
                           viewBox="0 0 120 120"
-                          className="w-[106px] h-[106px]"
-                          animate={{ rotate: 360 }}
-                          transition={{ repeat: Infinity, duration: 24, ease: 'linear' }}
+                          className="w-[106px] h-[106px] animate-orbit-cw-slow"
                           fill="none"
                         >
                           <circle
@@ -419,12 +385,12 @@ export const TransactionSuccessOverlay: React.FC<TransactionSuccessOverlayProps>
                             r="1.8"
                             className="fill-[#D4AF37] dark:fill-[#FDE68A]"
                           />
-                        </motion.svg>
+                        </svg>
                       </motion.div>
 
-                      {/* 12 Refined Sculpted Radial Celebration Rays */}
+                      {/* 8 Refined Sculpted Radial Celebration Rays */}
                       {BURST_ANGLES.map((angle, idx) => {
-                        const isGoldAccent = idx % 3 === 1;
+                        const isGoldAccent = idx % 2 === 1;
                         return (
                           <span
                             key={angle}
@@ -436,12 +402,12 @@ export const TransactionSuccessOverlay: React.FC<TransactionSuccessOverlayProps>
                               initial={{ y: 12, opacity: 0, scaleY: 0.35 }}
                               animate={{
                                 y: [12, -8, -14],
-                                opacity: [0, 0.95, 0],
+                                opacity: [0, 0.9, 0],
                                 scaleY: [0.35, 1, 0.2],
                               }}
                               transition={{
-                                duration: 0.78,
-                                delay: 0.08 + (idx % 2) * 0.04,
+                                duration: 0.72,
+                                delay: 0.06 + (idx % 2) * 0.04,
                                 ease: [0.22, 1, 0.36, 1],
                               }}
                               className={`rounded-full ${
@@ -459,38 +425,18 @@ export const TransactionSuccessOverlay: React.FC<TransactionSuccessOverlayProps>
                         <motion.span
                           key={i}
                           aria-hidden="true"
-                          initial={{ x: mote.x * 0.55, y: mote.y * 0.55, scale: 0, opacity: 0, rotate: -30 }}
+                          initial={{ x: mote.x * 0.55, y: mote.y * 0.55, scale: 0, opacity: 0, rotate: -20 }}
                           animate={{
                             x: isDetails ? mote.x * 0.9 : mote.x,
                             y: isDetails ? mote.y * 0.9 : mote.y,
-                            scale: [0, 1.2, 0.85, 1.05, 0.82],
-                            opacity: [0, 1, 0.55, 0.9, 0.5],
-                            rotate: [0, 18, 0],
+                            scale: isDetails ? 0.9 : 1,
+                            opacity: isDetails ? 0.68 : 0.95,
+                            rotate: 0,
                           }}
                           transition={{
-                            x: { duration: 0.65, delay: mote.delay, ease: [0.22, 1, 0.36, 1] },
-                            y: { duration: 0.65, delay: mote.delay, ease: [0.22, 1, 0.36, 1] },
-                            scale: {
-                              duration: 3.4,
-                              delay: mote.delay,
-                              repeat: Infinity,
-                              repeatType: 'mirror',
-                              ease: 'easeInOut',
-                            },
-                            opacity: {
-                              duration: 3.4,
-                              delay: mote.delay,
-                              repeat: Infinity,
-                              repeatType: 'mirror',
-                              ease: 'easeInOut',
-                            },
-                            rotate: {
-                              duration: 4.2,
-                              delay: mote.delay,
-                              repeat: Infinity,
-                              repeatType: 'mirror',
-                              ease: 'easeInOut',
-                            },
+                            duration: 0.55,
+                            delay: mote.delay,
+                            ease: [0.22, 1, 0.36, 1],
                           }}
                           className="absolute pointer-events-none"
                         >
@@ -533,7 +479,7 @@ export const TransactionSuccessOverlay: React.FC<TransactionSuccessOverlayProps>
                           },
                           opacity: { duration: 0.24, ease: 'easeOut' },
                         }}
-                        className="relative z-10 w-[82px] h-[82px] rounded-full bg-gradient-to-br from-[#22C55E] via-[#16A34A] to-[#114226] dark:from-[#34D399] dark:via-[#1E7E45] dark:to-[#0F3D23] ring-4 ring-white/90 dark:ring-[#151E18] border border-white/30 shadow-[0_14px_34px_rgba(20,78,45,0.34)] dark:shadow-[0_14px_34px_rgba(16,185,129,0.24)] flex items-center justify-center overflow-hidden"
+                        className="relative z-10 w-[82px] h-[82px] rounded-full bg-gradient-to-br from-[#22C55E] via-[#16A34A] to-[#114226] dark:from-[#34D399] dark:via-[#1E7E45] dark:to-[#0F3D23] ring-4 ring-white/90 dark:ring-[#151E18] border border-white/30 shadow-lg sm:shadow-[0_14px_34px_rgba(20,78,45,0.34)] dark:sm:shadow-[0_14px_34px_rgba(16,185,129,0.24)] flex items-center justify-center overflow-hidden"
                       >
                         {/* Subtle Top Gloss Rim */}
                         <span
@@ -547,10 +493,8 @@ export const TransactionSuccessOverlay: React.FC<TransactionSuccessOverlayProps>
                           initial={{ x: '-140%' }}
                           animate={{ x: '170%' }}
                           transition={{
-                            duration: 0.9,
-                            delay: 0.52,
-                            repeat: Infinity,
-                            repeatDelay: 4.2,
+                            duration: 0.85,
+                            delay: 0.45,
                             ease: [0.22, 1, 0.36, 1],
                           }}
                           className="absolute inset-y-0 w-9 -skew-x-20 bg-gradient-to-r from-transparent via-white/40 to-transparent pointer-events-none"
@@ -559,7 +503,7 @@ export const TransactionSuccessOverlay: React.FC<TransactionSuccessOverlayProps>
                         {/* Inner Precision Circle Stroke + Animated Checkmark */}
                         <svg
                           viewBox="0 0 64 64"
-                          className="relative z-10 w-12 h-12 text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.16)]"
+                          className="relative z-10 w-12 h-12 text-white"
                           fill="none"
                           aria-hidden="true"
                         >
@@ -787,9 +731,7 @@ export const TransactionSuccessOverlay: React.FC<TransactionSuccessOverlayProps>
                 )}
               </AnimatePresence>
             </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+          </div>
     </MotionConfig>
   );
 });
