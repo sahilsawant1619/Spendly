@@ -1,14 +1,19 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
   sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
-  signInWithPopup,
   updateProfile,
 } from 'firebase/auth';
 import { AlertCircle, CheckCircle2, Eye, EyeOff, Lock, Mail, User } from 'lucide-react';
 import { auth, googleProvider } from '../../firebase';
+import {
+  isInAppBrowser,
+  isPopupCancelledError,
+  mapAuthError,
+  signInWithGoogleSmart,
+} from '../../utils/authHelpers';
 import { SpendlyLogo } from '../layout/Sidebar';
 
 type AuthMode = 'signin' | 'signup' | 'reset';
@@ -60,79 +65,62 @@ function evaluatePasswordStrength(pw: string): PasswordStrength {
   };
 }
 
-function mapAuthError(err: unknown): string {
-  const code =
-    typeof err === 'object' && err !== null && 'code' in err
-      ? String((err as { code: string }).code)
-      : '';
-
-  switch (code) {
-    case 'auth/operation-not-allowed':
-      return 'Email/Password sign-in is not currently available. Please use Continue with Google above.';
-    case 'auth/invalid-email':
-      return 'Please enter a valid email address.';
-    case 'auth/user-not-found':
-    case 'auth/wrong-password':
-    case 'auth/invalid-credential':
-      return 'Incorrect email or password. Please check your credentials and try again.';
-    case 'auth/email-already-in-use':
-      return 'Unable to create an account with this email. If you already registered, try signing in or resetting your password.';
-    case 'auth/weak-password':
-      return 'Please choose a stronger password with at least 8 characters.';
-    case 'auth/account-exists-with-different-credential':
-      return 'Please sign in using the method previously linked to this email address.';
-    case 'auth/popup-blocked':
-      return 'Sign-in popup was blocked by your browser. Please allow popups for this site and try again.';
-    case 'auth/network-request-failed':
-      return 'Network error while contacting authentication service. Please check your connection.';
-    case 'auth/too-many-requests':
-      return 'Too many attempts. Please wait a moment before trying again.';
-    default:
-      return 'Authentication failed. Please try again.';
-  }
+interface AuthScreenProps {
+  initialError?: string | null;
+  onClearInitialError?: () => void;
 }
 
-export const AuthScreen: React.FC = () => {
+export const AuthScreen: React.FC<AuthScreenProps> = ({
+  initialError = null,
+  onClearInitialError,
+}) => {
   const [mode, setMode] = useState<AuthMode>('signin');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialError);
   const [info, setInfo] = useState<string | null>(null);
+  const authInFlightRef = useRef(false);
+  const inAppWebView = isInAppBrowser();
 
   useEffect(() => {
-    if (!error) return;
-    const timer = window.setTimeout(() => {
-      setError(null);
-    }, 4000);
-    return () => window.clearTimeout(timer);
-  }, [error]);
+    if (initialError) {
+      setError(initialError);
+    }
+  }, [initialError]);
+
+  const clearFeedback = () => {
+    if (error) setError(null);
+    if (initialError) onClearInitialError?.();
+  };
 
   const handleGoogleSignIn = async () => {
+    if (authInFlightRef.current) return;
+    authInFlightRef.current = true;
     setError(null);
     setInfo(null);
+    onClearInitialError?.();
     setLoading(true);
     try {
-      await signInWithPopup(auth, googleProvider);
+      await signInWithGoogleSmart(auth, googleProvider);
     } catch (err) {
-      const code =
-        typeof err === 'object' && err !== null && 'code' in err
-          ? String((err as { code: string }).code)
-          : '';
-      if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
+      if (!isPopupCancelledError(err)) {
         setError(mapAuthError(err));
       }
     } finally {
+      authInFlightRef.current = false;
       setLoading(false);
     }
   };
 
   const handleEmailSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (authInFlightRef.current) return;
     setError(null);
     setInfo(null);
+    onClearInitialError?.();
 
     if (!email.trim()) {
       setError('Please enter your email address.');
@@ -140,6 +128,7 @@ export const AuthScreen: React.FC = () => {
     }
 
     if (mode === 'reset') {
+      authInFlightRef.current = true;
       setLoading(true);
       try {
         await sendPasswordResetEmail(auth, email.trim());
@@ -156,6 +145,7 @@ export const AuthScreen: React.FC = () => {
           setError(mapAuthError(err));
         }
       } finally {
+        authInFlightRef.current = false;
         setLoading(false);
       }
       return;
@@ -166,25 +156,27 @@ export const AuthScreen: React.FC = () => {
         setError('Password must be at least 8 characters long.');
         return;
       }
-    } else if (password.length < 6) {
+    } else if (password.length < 1) {
       setError('Please enter your password.');
       return;
     }
 
+    authInFlightRef.current = true;
     setLoading(true);
     try {
       if (mode === 'signup') {
         const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
         if (name.trim()) {
-          await updateProfile(cred.user, { displayName: name.trim() });
+          await updateProfile(cred.user, { displayName: name.trim() }).catch(() => undefined);
         }
-        await sendEmailVerification(cred.user);
+        await sendEmailVerification(cred.user).catch(() => undefined);
       } else {
         await signInWithEmailAndPassword(auth, email.trim(), password);
       }
     } catch (err) {
       setError(mapAuthError(err));
     } finally {
+      authInFlightRef.current = false;
       setLoading(false);
     }
   };
@@ -257,8 +249,14 @@ export const AuthScreen: React.FC = () => {
             </>
           )}
 
+          {inAppWebView && mode !== 'reset' && (
+            <div className="p-3 rounded-xl bg-[#FDF3E1] dark:bg-[#2A2213] border border-[#F2DCBA] dark:border-[#41341B] text-xs text-[#8A4F08] dark:text-[#FCD34D] leading-relaxed">
+              You are viewing this inside an in-app browser. If Google Sign-In doesn&apos;t open, tap the menu (•••) and choose <strong>Open in Chrome / Safari</strong>.
+            </div>
+          )}
+
           {error && (
-            <div className="p-3 rounded-xl bg-[#FDF2F2] dark:bg-[#2F1A1D] border border-[#F3D1D3] dark:border-[#492227] flex items-start gap-2.5 text-xs text-[#DC2626] dark:text-[#F87171]">
+            <div role="alert" className="p-3 rounded-xl bg-[#FDF2F2] dark:bg-[#2F1A1D] border border-[#F3D1D3] dark:border-[#492227] flex items-start gap-2.5 text-xs text-[#DC2626] dark:text-[#F87171]">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span className="leading-relaxed">{error}</span>
             </div>
@@ -288,7 +286,7 @@ export const AuthScreen: React.FC = () => {
                     value={name}
                     onChange={(e) => {
                       setName(e.target.value);
-                      if (error) setError(null);
+                      clearFeedback();
                     }}
                     placeholder="Shubham"
                     className="w-full h-11 sm:h-10 pl-10 pr-3.5 rounded-xl bg-[#FAFBF9] dark:bg-[#1B231E] border border-[#E2E6E0] dark:border-[#2A342D] text-base sm:text-sm text-[#181C19] dark:text-[#EDF2EE] focus:outline-none focus:border-[#144E2D]"
@@ -313,7 +311,7 @@ export const AuthScreen: React.FC = () => {
                   value={email}
                   onChange={(e) => {
                     setEmail(e.target.value);
-                    if (error) setError(null);
+                    clearFeedback();
                   }}
                   placeholder="you@example.com"
                   className="w-full h-11 sm:h-10 pl-10 pr-3.5 rounded-xl bg-[#FAFBF9] dark:bg-[#1B231E] border border-[#E2E6E0] dark:border-[#2A342D] text-base sm:text-sm text-[#181C19] dark:text-[#EDF2EE] focus:outline-none focus:border-[#144E2D]"
@@ -353,7 +351,7 @@ export const AuthScreen: React.FC = () => {
                     value={password}
                     onChange={(e) => {
                       setPassword(e.target.value);
-                      if (error) setError(null);
+                      clearFeedback();
                     }}
                     placeholder="••••••••"
                     className="w-full h-11 sm:h-10 pl-10 pr-11 rounded-xl bg-[#FAFBF9] dark:bg-[#1B231E] border border-[#E2E6E0] dark:border-[#2A342D] text-base sm:text-sm text-[#181C19] dark:text-[#EDF2EE] focus:outline-none focus:border-[#144E2D]"

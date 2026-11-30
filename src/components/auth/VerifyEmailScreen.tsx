@@ -1,27 +1,21 @@
-import React, { useEffect, useState } from 'react';
-import { sendEmailVerification, signInWithPopup, signOut, User } from 'firebase/auth';
+import React, { useEffect, useRef, useState } from 'react';
+import { sendEmailVerification, signOut, User } from 'firebase/auth';
 import { CheckCircle2, LogOut, MailCheck, RefreshCw } from 'lucide-react';
 import { auth, googleProvider } from '../../firebase';
+import {
+  isPopupCancelledError,
+  mapAuthError,
+  signInWithGoogleSmart,
+} from '../../utils/authHelpers';
 import { clearAllUserLocalStorage } from '../../utils/privacy';
 import { SpendlyLogo } from '../layout/Sidebar';
 
 function mapVerifyError(err: unknown, fallback: string): string {
-  const code =
-    typeof err === 'object' && err !== null && 'code' in err
-      ? String((err as { code: string }).code)
-      : '';
-
-  switch (code) {
-    case 'auth/too-many-requests':
-      return 'Too many requests. Please wait a minute before trying again.';
-    case 'auth/network-request-failed':
-      return 'Unable to reach verification service. Please check your internet connection.';
-    case 'auth/user-token-expired':
-    case 'auth/requires-recent-login':
-      return 'Your session expired. Please sign out and sign in again.';
-    default:
-      return fallback;
+  const mapped = mapAuthError(err, '');
+  if (mapped && mapped !== 'Authentication failed. Please try again.') {
+    return mapped;
   }
+  return fallback;
 }
 
 interface VerifyEmailScreenProps {
@@ -36,24 +30,19 @@ export const VerifyEmailScreen: React.FC<VerifyEmailScreenProps> = ({
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    if (!error) return;
-    const timer = window.setTimeout(() => {
-      setError(null);
-    }, 4000);
-    return () => window.clearTimeout(timer);
-  }, [error]);
+  const authInFlightRef = useRef(false);
 
   useEffect(() => {
     if (!status) return;
     const timer = window.setTimeout(() => {
       setStatus(null);
-    }, 4000);
+    }, 5000);
     return () => window.clearTimeout(timer);
   }, [status]);
 
   const handleCheckVerified = async () => {
+    if (authInFlightRef.current) return;
+    authInFlightRef.current = true;
     setBusy(true);
     setError(null);
     setStatus(null);
@@ -68,11 +57,14 @@ export const VerifyEmailScreen: React.FC<VerifyEmailScreenProps> = ({
     } catch (err) {
       setError(mapVerifyError(err, 'Unable to refresh verification status. Please try again.'));
     } finally {
+      authInFlightRef.current = false;
       setBusy(false);
     }
   };
 
   const handleResend = async () => {
+    if (authInFlightRef.current) return;
+    authInFlightRef.current = true;
     setBusy(true);
     setError(null);
     setStatus(null);
@@ -82,24 +74,24 @@ export const VerifyEmailScreen: React.FC<VerifyEmailScreenProps> = ({
     } catch (err) {
       setError(mapVerifyError(err, 'Unable to send verification email right now. Please try again.'));
     } finally {
+      authInFlightRef.current = false;
       setBusy(false);
     }
   };
 
   const handleSwitchGoogle = async () => {
+    if (authInFlightRef.current) return;
+    authInFlightRef.current = true;
     setBusy(true);
     setError(null);
     try {
-      await signInWithPopup(auth, googleProvider);
+      await signInWithGoogleSmart(auth, googleProvider);
     } catch (err) {
-      const code =
-        typeof err === 'object' && err !== null && 'code' in err
-          ? String((err as { code: string }).code)
-          : '';
-      if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
-        setError('Google sign-in could not be completed. Please try again.');
+      if (!isPopupCancelledError(err)) {
+        setError(mapAuthError(err, 'Google sign-in could not be completed. Please try again.'));
       }
     } finally {
+      authInFlightRef.current = false;
       setBusy(false);
     }
   };

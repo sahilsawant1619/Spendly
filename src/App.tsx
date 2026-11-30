@@ -8,8 +8,8 @@ import {
   signOut,
   User,
 } from 'firebase/auth';
-import { enableNetwork } from 'firebase/firestore';
-import { Calendar, CheckCircle2, ChevronDown, LogOut, Plus, RefreshCw, WifiOff } from 'lucide-react';
+import { disableNetwork, enableNetwork } from 'firebase/firestore';
+import { AlertCircle, Calendar, CheckCircle2, ChevronDown, LogOut, Plus, RefreshCw, WifiOff } from 'lucide-react';
 import { AnalyticsView } from './components/analytics/AnalyticsView';
 import { AuthScreen } from './components/auth/AuthScreen';
 import { OnboardingChoiceScreen } from './components/auth/OnboardingChoiceScreen';
@@ -17,6 +17,7 @@ import { SessionLockScreen } from './components/auth/SessionLockScreen';
 import { VerifyEmailScreen } from './components/auth/VerifyEmailScreen';
 import { InsightPanel } from './components/dashboard/InsightPanel';
 import { QuickActions } from './components/dashboard/QuickActions';
+import { QuickAddExpenseBar } from './components/dashboard/QuickAddExpenseBar';
 import { RecentTransactions } from './components/dashboard/RecentTransactions';
 import { SpendingOverview } from './components/dashboard/SpendingOverview';
 import { SummaryCards } from './components/dashboard/SummaryCards';
@@ -42,6 +43,7 @@ import {
   db,
   googleProvider,
   isOfflineFirestoreError,
+  SafeFirestoreError,
 } from './firebase';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import {
@@ -52,6 +54,7 @@ import {
   Transaction,
   TransactionType,
 } from './types/finance';
+import { consumePendingAuthRedirect, prepareGoogleAccountSelector } from './utils/authHelpers';
 import { DiscreetModeContext } from './utils/discreetContext';
 import {
   calculateCategoryBreakdown,
@@ -118,6 +121,7 @@ export default function App() {
   const [loadingSampleData, setLoadingSampleData] = useState(false);
   const [offlineError, setOfflineError] = useState<string | null>(null);
   const [asyncError, setAsyncError] = useState<Error | null>(null);
+  const [redirectAuthError, setRedirectAuthError] = useState<string | null>(null);
 
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [goals, setGoals] = useState<FinancialGoal[]>([]);
@@ -196,7 +200,7 @@ export default function App() {
   const [showOfflineNotice, setShowOfflineNotice] = useState<boolean>(() => !isOnline);
 
   // Toast feedback
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastMessage, setToastMessage] = useState<{ text: string; tone: 'success' | 'error' } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
   // Synchronize currency masking immediately before child components render
@@ -227,22 +231,25 @@ export default function App() {
     };
   }, []);
 
-  const showToast = useCallback((msg: string) => {
-    setToastMessage(msg);
+  const showToast = useCallback((msg: string, tone: 'success' | 'error' = 'success') => {
+    setToastMessage({ text: msg, tone });
     if (toastTimerRef.current) {
       window.clearTimeout(toastTimerRef.current);
     }
     toastTimerRef.current = window.setTimeout(() => {
       setToastMessage(null);
-    }, 3000);
+    }, tone === 'error' ? 4500 : 3000);
   }, []);
 
-  // Automatically show offline popup for 3.5s when offline, and resume cloud sync when back online
+  // Automatically show offline popup for 3.5s when offline, and pause/resume Firestore network cleanly
   useEffect(() => {
     const wasOnline = prevOnlineRef.current;
     prevOnlineRef.current = isOnline;
 
     if (!isOnline) {
+      if (db) {
+        void disableNetwork(db).catch(() => undefined);
+      }
       setShowOfflineNotice(true);
       const timer = window.setTimeout(() => {
         setShowOfflineNotice(false);
@@ -251,12 +258,20 @@ export default function App() {
     }
 
     setShowOfflineNotice(false);
-    if (!wasOnline && userUid) {
-      void enableNetwork(db).catch(() => undefined);
-      setOfflineError(null);
-      showToast('Back online — syncing your changes.');
+    if (!wasOnline) {
+      if (db) {
+        void enableNetwork(db).catch(() => undefined);
+      }
+      const activeUser = latestUserRef.current;
+      if (activeUser && activeUser.emailVerified) {
+        void ensureUserProfile(activeUser).catch(() => undefined);
+      }
+      if (userUid) {
+        setOfflineError(null);
+        showToast('Back online — syncing your changes.');
+      }
     }
-  }, [isOnline, userUid]);
+  }, [isOnline, userUid, showToast]);
 
   // Throw async Firestore errors during render so ErrorBoundary catches them cleanly
   if (asyncError) {
@@ -278,8 +293,20 @@ export default function App() {
     }
   }, [settings.theme]);
 
-  // Listen to Firebase Auth state
+  // Listen to Firebase Auth state and resolve any mobile redirect sign-in / re-auth result
   useEffect(() => {
+    let active = true;
+    void consumePendingAuthRedirect(auth).then(({ error, reauthenticatedUid }) => {
+      if (!active) return;
+      if (error) {
+        setRedirectAuthError(error);
+      }
+      if (reauthenticatedUid) {
+        unlockSessionState(reauthenticatedUid);
+        setSessionLocked(false);
+      }
+    });
+
     const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
       setUser(firebaseUser);
       setAuthReady(true);
@@ -313,7 +340,10 @@ export default function App() {
         setPrivacyPrefs({ ...DEFAULT_PRIVACY_PREFS });
       }
     });
-    return () => unsubscribe();
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, []);
 
   // Listen for live privacy preference updates from Settings -> Privacy & Security
@@ -452,6 +482,7 @@ export default function App() {
     let unsubProfile: (() => void) | undefined;
     let unsubTransactions: (() => void) | undefined;
     let unsubGoals: (() => void) | undefined;
+    let readyFallbackTimer: number | undefined;
 
     setFirestoreReady(false);
     setOfflineError(null);
@@ -475,9 +506,10 @@ export default function App() {
 
     (async () => {
       try {
-        // Never force a network token refresh — allow offline sessions to open seamlessly
+        // Refresh token when verificationTick advances so Firestore rules see email_verified=true;
+        // otherwise use cached token so offline cold boots open seamlessly
         if (typeof navigator === 'undefined' || navigator.onLine) {
-          await activeUser.getIdToken(false).catch(() => undefined);
+          await activeUser.getIdToken(verificationTick > 0).catch(() => undefined);
         }
         if (cancelled) return;
         const { isNewUser } = await ensureUserProfile(activeUser);
@@ -499,6 +531,20 @@ export default function App() {
           }
           setOnboardingPending(hasPendingFlag);
         }
+
+        const handleListenerFailure = (err: Error) => {
+          if (cancelled) return;
+          if (err instanceof SafeFirestoreError && err.category === 'offline') {
+            setFirestoreReady(true);
+            showToast(err.message, 'error');
+            return;
+          }
+          if (isOfflineFirestoreError(err)) {
+            setFirestoreReady(true);
+            return;
+          }
+          setAsyncError(err);
+        };
 
         unsubProfile = subscribeUserProfile(
           userUid,
@@ -522,15 +568,17 @@ export default function App() {
               }
             }
           },
-          (err) => {
-            if (!cancelled) setAsyncError(err);
-          }
+          handleListenerFailure
         );
 
         unsubTransactions = subscribeTransactions(
           userUid,
           (txs) => {
             if (!cancelled) {
+              if (readyFallbackTimer !== undefined) {
+                window.clearTimeout(readyFallbackTimer);
+                readyFallbackTimer = undefined;
+              }
               startTransition(() => {
                 setTransactions(txs);
                 if (txs.length > 0) {
@@ -545,9 +593,7 @@ export default function App() {
               });
             }
           },
-          (err) => {
-            if (!cancelled) setAsyncError(err);
-          }
+          handleListenerFailure
         );
 
         unsubGoals = subscribeGoals(
@@ -555,24 +601,24 @@ export default function App() {
           (nextGoals) => {
             if (!cancelled) setGoals(nextGoals);
           },
-          (err) => {
-            if (!cancelled) setAsyncError(err);
-          }
+          handleListenerFailure
         );
 
         activeUnsubsRef.current = [unsubProfile, unsubTransactions, unsubGoals];
 
-        // Ensure offline cold launch never stalls on skeleton if IndexedDB cache is empty
-        if (typeof navigator !== 'undefined' && !navigator.onLine) {
-          window.setTimeout(() => {
-            if (!cancelled) {
-              setFirestoreReady(true);
-            }
-          }, 400);
-        }
+        // Ensure offline or stalled ("lie-fi") mobile launches never get stuck on loading skeleton
+        const readyDelay = typeof navigator !== 'undefined' && !navigator.onLine ? 400 : 2800;
+        readyFallbackTimer = window.setTimeout(() => {
+          if (!cancelled) {
+            setFirestoreReady(true);
+          }
+        }, readyDelay);
       } catch (err) {
         if (!cancelled) {
-          if (isOfflineFirestoreError(err)) {
+          if (
+            isOfflineFirestoreError(err) ||
+            (err instanceof SafeFirestoreError && err.category === 'offline')
+          ) {
             // Do not lock the user out when offline — let them use local cache
             setFirestoreReady(true);
           } else {
@@ -584,12 +630,15 @@ export default function App() {
 
     return () => {
       cancelled = true;
+      if (readyFallbackTimer !== undefined) {
+        window.clearTimeout(readyFallbackTimer);
+      }
       unsubProfile?.();
       unsubTransactions?.();
       unsubGoals?.();
       activeUnsubsRef.current = [];
     };
-  }, [authReady, userUid, userEmailVerified, verificationTick]);
+  }, [authReady, userUid, userEmailVerified, verificationTick, showToast]);
 
   // Close month menu on outside click
   useEffect(() => {
@@ -758,8 +807,11 @@ export default function App() {
       setCurrencyMasking(false);
       // 4. Sign out of Firebase Auth
       await signOut(auth);
-      // 5. Terminate Firestore and clear local IndexedDB cache safely
-      await clearLocalFirestoreCache();
+      // 5. Terminate Firestore and clear local IndexedDB cache safely (bounded so mobile never hangs)
+      await Promise.race([
+        clearLocalFirestoreCache(),
+        new Promise<void>((resolve) => window.setTimeout(resolve, 1500)),
+      ]);
     } finally {
       // Reload ensures a brand-new Firestore instance initializes cleanly on the next login
       window.location.reload();
@@ -837,9 +889,13 @@ export default function App() {
     try {
       await updateUserSettingsDoc(uid, next);
     } catch (err) {
-      setAsyncError(err instanceof Error ? err : new Error(String(err)));
+      setSettings(prev);
+      showToast(
+        err instanceof Error ? err.message : 'Unable to save settings right now. Please try again.',
+        'error'
+      );
     }
-  }, []);
+  }, [showToast]);
 
   const handleToggleTheme = useCallback(() => {
     const curr = latestSettingsRef.current;
@@ -888,7 +944,12 @@ export default function App() {
         } catch (err) {
           setTxModalOpen(false);
           setEditingTx(null);
-          setAsyncError(err instanceof Error ? err : new Error(String(err)));
+          showToast(
+            err instanceof Error
+              ? err.message
+              : 'Unable to update transaction right now. Please try again.',
+            'error'
+          );
         } finally {
           savingTxRef.current = false;
         }
@@ -961,7 +1022,12 @@ export default function App() {
         setTxModalOpen(false);
         setEditingTx(null);
         setTxReceipt(null);
-        setAsyncError(err instanceof Error ? err : new Error(String(err)));
+        showToast(
+          err instanceof Error
+            ? err.message
+            : 'Unable to save transaction right now. Please try again.',
+          'error'
+        );
       } finally {
         savingTxRef.current = false;
       }
@@ -987,7 +1053,12 @@ export default function App() {
         await deleteTransactionDoc(uid, id);
         showToast('Transaction deleted.');
       } catch (err) {
-        setAsyncError(err instanceof Error ? err : new Error(String(err)));
+        showToast(
+          err instanceof Error
+            ? err.message
+            : 'Unable to delete transaction right now. Please try again.',
+          'error'
+        );
       } finally {
         deletingTxIdsRef.current.delete(id);
       }
@@ -1008,7 +1079,10 @@ export default function App() {
           showToast('Savings goal created.');
         }
       } catch (err) {
-        setAsyncError(err instanceof Error ? err : new Error(String(err)));
+        showToast(
+          err instanceof Error ? err.message : 'Unable to save goal right now. Please try again.',
+          'error'
+        );
       }
     },
     [showToast]
@@ -1022,7 +1096,10 @@ export default function App() {
         await deleteGoalDoc(uid, id);
         showToast('Goal removed.');
       } catch (err) {
-        setAsyncError(err instanceof Error ? err : new Error(String(err)));
+        showToast(
+          err instanceof Error ? err.message : 'Unable to remove goal right now. Please try again.',
+          'error'
+        );
       }
     },
     [showToast]
@@ -1038,7 +1115,12 @@ export default function App() {
         await contributeGoalDoc(uid, id, existing.currentAmount + delta);
         showToast('Contribution added to goal.');
       } catch (err) {
-        setAsyncError(err instanceof Error ? err : new Error(String(err)));
+        showToast(
+          err instanceof Error
+            ? err.message
+            : 'Unable to update goal progress right now. Please try again.',
+          'error'
+        );
       }
     },
     [showToast]
@@ -1128,7 +1210,12 @@ export default function App() {
 
   // Unauthenticated state
   if (!user) {
-    return <AuthScreen />;
+    return (
+      <AuthScreen
+        initialError={redirectAuthError}
+        onClearInitialError={() => setRedirectAuthError(null)}
+      />
+    );
   }
 
   // Email/Password unverified gate
@@ -1146,8 +1233,11 @@ export default function App() {
     return (
       <SessionLockScreen
         user={user}
+        initialError={redirectAuthError}
+        onClearInitialError={() => setRedirectAuthError(null)}
         onUnlocked={() => {
           unlockSessionState(user.uid);
+          setRedirectAuthError(null);
           setSessionLocked(false);
         }}
         onSignOut={() => void handleSignOut()}
@@ -1232,7 +1322,12 @@ export default function App() {
               setOnboardingPending(false);
               showToast('Sample data loaded. You can clear it anytime in Settings.');
             } catch (err) {
-              setAsyncError(err instanceof Error ? err : new Error(String(err)));
+              showToast(
+                err instanceof Error
+                  ? err.message
+                  : 'Unable to load sample data right now. Please try again.',
+                'error'
+              );
             } finally {
               setLoadingSampleData(false);
             }
@@ -1260,6 +1355,7 @@ export default function App() {
         const cred = EmailAuthProvider.credential(user.email, reauthPassword);
         await reauthenticateWithCredential(user, cred);
       } else if (hasGoogleProvider) {
+        prepareGoogleAccountSelector(googleProvider);
         await reauthenticateWithPopup(user, googleProvider);
       } else if (hasPasswordProvider) {
         throw new Error('Please enter your account password to verify your identity.');
@@ -1468,6 +1564,13 @@ export default function App() {
                     currency={settings.currency}
                   />
 
+                  {/* Quick Add Expense Bar */}
+                  <QuickAddExpenseBar
+                    currency={settings.currency}
+                    defaultDate={defaultTxDate}
+                    onQuickAdd={handleSaveTx}
+                  />
+
                   {/* Middle Row: Spending Overview + Financial Insight */}
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 sm:gap-5 items-stretch">
                     <div className="lg:col-span-8">
@@ -1650,12 +1753,18 @@ export default function App() {
       {/* Toast Notification */}
       {toastMessage && (
         <div
-          role="status"
-          aria-live="polite"
-          className="fixed bottom-[68px] lg:bottom-6 left-3.5 right-3.5 sm:left-auto sm:right-6 z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl bg-[#144E2D] text-white text-xs sm:text-sm font-medium shadow-lg no-print"
+          role={toastMessage.tone === 'error' ? 'alert' : 'status'}
+          aria-live={toastMessage.tone === 'error' ? 'assertive' : 'polite'}
+          className={`fixed bottom-[68px] lg:bottom-6 left-3.5 right-3.5 sm:left-auto sm:right-6 z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl text-white text-xs sm:text-sm font-medium shadow-lg no-print ${
+            toastMessage.tone === 'error' ? 'bg-[#B91C1C]' : 'bg-[#144E2D]'
+          }`}
         >
-          <CheckCircle2 className="w-4 h-4 text-[#4ADE80] shrink-0" />
-          <span>{toastMessage}</span>
+          {toastMessage.tone === 'error' ? (
+            <AlertCircle className="w-4 h-4 text-[#FCA5A5] shrink-0" />
+          ) : (
+            <CheckCircle2 className="w-4 h-4 text-[#4ADE80] shrink-0" />
+          )}
+          <span>{toastMessage.text}</span>
         </div>
       )}
     </div>

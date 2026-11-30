@@ -243,7 +243,7 @@ export const SummaryCards: React.FC<SummaryCardsProps> = React.memo(({
             aria-hidden="true"
           />
 
-          <div className="relative z-20 flex items-center justify-between gap-2">
+          <div className="relative z-10 flex items-center justify-between gap-2">
             <span className="text-[13px] font-medium text-white/90">
               Total Balance
             </span>

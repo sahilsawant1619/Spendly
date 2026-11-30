@@ -319,10 +319,17 @@ export function mapReauthError(err: unknown): string {
       return 'Internet connection required to verify your identity.';
     case 'auth/popup-blocked':
       return 'Verification popup was blocked by your browser. Please allow popups and try again.';
+    case 'auth/unauthorized-domain':
+      return 'This app domain is not authorized for sign-in yet. Add this domain under Firebase Console → Authentication → Authorized domains.';
+    case 'auth/operation-not-supported-in-this-environment':
+      return 'Verification popup is blocked in this browser mode. Please open Spendly in Chrome or Safari.';
+    case 'auth/web-storage-unsupported':
+      return 'Browser cookies or storage are disabled. Please enable cookies and try again.';
     case 'auth/user-mismatch':
       return 'Please select the same Google account you are currently signed in with.';
+    case 'auth/user-token-expired':
     case 'auth/requires-recent-login':
-      return 'Please verify your identity again to complete this action.';
+      return 'Your session expired. Please sign out and sign in again to continue.';
     default:
       return 'Unable to verify your identity right now. Please try again.';
   }

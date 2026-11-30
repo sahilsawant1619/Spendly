@@ -261,8 +261,24 @@ async function ensureUserProfileInternal(user: User): Promise<{ isNewUser: boole
       if (attempt > 0) {
         await sleep(450);
       }
-      // Prefer direct server read to avoid multi-tab IndexedDB target ID collisions
-      existingSnap = await (attempt === 0 ? getDocFromServer(userRef) : getDoc(userRef));
+      if (attempt === 0) {
+        let timeoutId: ReturnType<typeof setTimeout> | undefined;
+        const timeoutErr = new Promise<never>((_, reject) => {
+          timeoutId = setTimeout(
+            () => reject(new Error('Could not reach Cloud Firestore backend within timeout.')),
+            4000
+          );
+        });
+        try {
+          existingSnap = await Promise.race([getDocFromServer(userRef), timeoutErr]);
+        } finally {
+          if (timeoutId !== undefined) {
+            clearTimeout(timeoutId);
+          }
+        }
+      } else {
+        existingSnap = await getDoc(userRef);
+      }
       lastError = null;
       break;
     } catch (error) {
@@ -556,17 +572,33 @@ export async function updateUserSettingsDoc(
   const theme: ThemeMode = VALID_THEMES.includes(next.theme) ? next.theme : 'light';
   const monthlyBudget = Math.min(1000000000, Math.max(0, Math.round(next.monthlyBudget || 0)));
 
-  await commitFirestoreWrite(
-    updateDoc(doc(db, 'users', uid), {
-      userName,
-      currency,
-      theme,
-      monthlyBudget,
-      updatedAt: serverTimestamp(),
-    }),
-    OperationType.UPDATE,
-    path
-  );
+  const userRef = doc(db, 'users', uid);
+  const writePromise = updateDoc(userRef, {
+    userName,
+    currency,
+    theme,
+    monthlyBudget,
+    updatedAt: serverTimestamp(),
+  }).catch((err) => {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code: unknown }).code)
+        : '';
+    if (code === 'not-found') {
+      return setDoc(userRef, {
+        uid,
+        userName,
+        currency,
+        theme,
+        monthlyBudget,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    throw err;
+  });
+
+  await commitFirestoreWrite(writePromise, OperationType.UPDATE, path);
 }
 
 export async function createTransactionDoc(

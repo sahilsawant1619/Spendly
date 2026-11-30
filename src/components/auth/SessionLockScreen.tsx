@@ -1,23 +1,27 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   EmailAuthProvider,
   reauthenticateWithCredential,
-  reauthenticateWithPopup,
   User,
 } from 'firebase/auth';
 import { AlertCircle, Eye, EyeOff, Lock, LogOut, ShieldCheck } from 'lucide-react';
 import { googleProvider } from '../../firebase';
+import { isPopupCancelledError, reauthenticateWithGoogleSmart } from '../../utils/authHelpers';
 import { mapReauthError } from '../../utils/privacy';
 import { SpendlyLogo } from '../layout/Sidebar';
 
 interface SessionLockScreenProps {
   user: User;
+  initialError?: string | null;
+  onClearInitialError?: () => void;
   onUnlocked: () => void;
   onSignOut: () => void;
 }
 
 export const SessionLockScreen: React.FC<SessionLockScreenProps> = ({
   user,
+  initialError = null,
+  onClearInitialError,
   onUnlocked,
   onSignOut,
 }) => {
@@ -28,10 +32,18 @@ export const SessionLockScreen: React.FC<SessionLockScreenProps> = ({
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialError);
+  const authInFlightRef = useRef(false);
+
+  useEffect(() => {
+    if (initialError) {
+      setError(initialError);
+    }
+  }, [initialError]);
 
   const handlePasswordUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (authInFlightRef.current) return;
     if (!user.email) {
       setError('No email address is associated with this account.');
       return;
@@ -41,8 +53,10 @@ export const SessionLockScreen: React.FC<SessionLockScreenProps> = ({
       return;
     }
 
+    authInFlightRef.current = true;
     setBusy(true);
     setError(null);
+    onClearInitialError?.();
     try {
       const credential = EmailAuthProvider.credential(user.email, password);
       await reauthenticateWithCredential(user, credential);
@@ -51,25 +65,28 @@ export const SessionLockScreen: React.FC<SessionLockScreenProps> = ({
     } catch (err) {
       setError(mapReauthError(err));
     } finally {
+      authInFlightRef.current = false;
       setBusy(false);
     }
   };
 
   const handleGoogleUnlock = async () => {
+    if (authInFlightRef.current) return;
+    authInFlightRef.current = true;
     setBusy(true);
     setError(null);
+    onClearInitialError?.();
     try {
-      await reauthenticateWithPopup(user, googleProvider);
-      onUnlocked();
+      const result = await reauthenticateWithGoogleSmart(user, googleProvider);
+      if (result) {
+        onUnlocked();
+      }
     } catch (err) {
-      const code =
-        typeof err === 'object' && err !== null && 'code' in err
-          ? String((err as { code: string }).code)
-          : '';
-      if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
+      if (!isPopupCancelledError(err)) {
         setError(mapReauthError(err));
       }
     } finally {
+      authInFlightRef.current = false;
       setBusy(false);
     }
   };

@@ -17,7 +17,12 @@ const REQUIRED_FIREBASE_KEYS = [
 
 export default defineConfig(({mode}) => {
   const env = loadEnv(mode, __dirname, 'VITE_');
-  const missingKeys = REQUIRED_FIREBASE_KEYS.filter((key) => !env[key]?.trim());
+  const hasAnyEnv = REQUIRED_FIREBASE_KEYS.some((key) => Boolean(env[key]?.trim()));
+  const appletConfigPath = path.resolve(__dirname, 'firebase-applet-config.json');
+  const hasAppletConfigFallback = !hasAnyEnv && fs.existsSync(appletConfigPath);
+  const missingKeys = hasAppletConfigFallback
+    ? []
+    : REQUIRED_FIREBASE_KEYS.filter((key) => !env[key]?.trim());
 
   if (missingKeys.length > 0) {
     const message = `[Spendly][${mode}] Missing Firebase env variable(s): ${missingKeys.join(', ')}.`;

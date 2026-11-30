@@ -7,6 +7,7 @@ import {
   getDocFromServer,
   getFirestore,
   initializeFirestore,
+  memoryLocalCache,
   persistentLocalCache,
   persistentMultipleTabManager,
   terminate,
@@ -41,6 +42,28 @@ function readTrimmedEnv(key: keyof ImportMetaEnv): string {
   return typeof value === 'string' ? value.trim() : '';
 }
 
+interface AppletFirebaseConfigJson {
+  projectId?: string;
+  appId?: string;
+  apiKey?: string;
+  authDomain?: string;
+  firestoreDatabaseId?: string;
+  storageBucket?: string;
+  messagingSenderId?: string;
+  measurementId?: string;
+}
+
+const appletConfigModules = import.meta.glob<{ default?: AppletFirebaseConfigJson } & AppletFirebaseConfigJson>(
+  '/firebase-applet-config.json',
+  { eager: true }
+);
+
+function loadFallbackAppletConfig(): AppletFirebaseConfigJson | null {
+  const mod = appletConfigModules['/firebase-applet-config.json'];
+  if (!mod) return null;
+  return mod.default ?? mod;
+}
+
 function validateFirebaseEnvironment(): {
   validation: FirebaseConfigValidationResult;
   options: FirebaseOptions | null;
@@ -51,7 +74,7 @@ function validateFirebaseEnvironment(): {
   const missingVars: string[] = [];
   const invalidVars: string[] = [];
 
-  const values: Record<RequiredFirebaseEnvKey, string> = {
+  const envValues: Record<RequiredFirebaseEnvKey, string> = {
     VITE_FIREBASE_API_KEY: readTrimmedEnv('VITE_FIREBASE_API_KEY'),
     VITE_FIREBASE_AUTH_DOMAIN: readTrimmedEnv('VITE_FIREBASE_AUTH_DOMAIN'),
     VITE_FIREBASE_PROJECT_ID: readTrimmedEnv('VITE_FIREBASE_PROJECT_ID'),
@@ -60,6 +83,23 @@ function validateFirebaseEnvironment(): {
     VITE_FIREBASE_APP_ID: readTrimmedEnv('VITE_FIREBASE_APP_ID'),
     VITE_FIREBASE_FIRESTORE_DATABASE_ID: readTrimmedEnv('VITE_FIREBASE_FIRESTORE_DATABASE_ID'),
   };
+
+  const hasAnyEnvValue = Object.values(envValues).some(Boolean);
+  const fallbackConfig = !hasAnyEnvValue ? loadFallbackAppletConfig() : null;
+
+  const values: Record<RequiredFirebaseEnvKey, string> = fallbackConfig
+    ? {
+        VITE_FIREBASE_API_KEY: (fallbackConfig.apiKey || '').trim(),
+        VITE_FIREBASE_AUTH_DOMAIN: (fallbackConfig.authDomain || '').trim(),
+        VITE_FIREBASE_PROJECT_ID: (fallbackConfig.projectId || '').trim(),
+        VITE_FIREBASE_STORAGE_BUCKET: (fallbackConfig.storageBucket || '').trim(),
+        VITE_FIREBASE_MESSAGING_SENDER_ID: (fallbackConfig.messagingSenderId || '').trim(),
+        VITE_FIREBASE_APP_ID: (fallbackConfig.appId || '').trim(),
+        VITE_FIREBASE_FIRESTORE_DATABASE_ID: (
+          fallbackConfig.firestoreDatabaseId || '(default)'
+        ).trim(),
+      }
+    : envValues;
 
   for (const key of REQUIRED_FIREBASE_ENV_KEYS) {
     const val = values[key];
@@ -72,6 +112,7 @@ function validateFirebaseEnvironment(): {
 
   let mismatchError: string | null = null;
   if (
+    !fallbackConfig &&
     declaredEnv &&
     (mode === 'development' || mode === 'production') &&
     declaredEnv !== mode
@@ -161,7 +202,8 @@ function createFirestoreInstance(firebaseApp: FirebaseApp, dbId?: string): Fires
         localCache: persistentLocalCache({
           tabManager: persistentMultipleTabManager(),
         }),
-        experimentalAutoDetectLongPolling: true,
+        experimentalForceLongPolling: true,
+        experimentalLongPollingOptions: { timeoutSeconds: 20 },
       },
       dbId
     );
@@ -171,12 +213,25 @@ function createFirestoreInstance(firebaseApp: FirebaseApp, dbId?: string): Fires
         firebaseApp,
         {
           localCache: persistentLocalCache(),
-          experimentalAutoDetectLongPolling: true,
+          experimentalForceLongPolling: true,
+          experimentalLongPollingOptions: { timeoutSeconds: 20 },
         },
         dbId
       );
     } catch {
-      return dbId ? getFirestore(firebaseApp, dbId) : getFirestore(firebaseApp);
+      try {
+        return initializeFirestore(
+          firebaseApp,
+          {
+            localCache: memoryLocalCache(),
+            experimentalForceLongPolling: true,
+            experimentalLongPollingOptions: { timeoutSeconds: 20 },
+          },
+          dbId
+        );
+      } catch {
+        return dbId ? getFirestore(firebaseApp, dbId) : getFirestore(firebaseApp);
+      }
     }
   }
 }
@@ -231,7 +286,10 @@ export function isOfflineFirestoreError(error: unknown): boolean {
   return (
     code === 'unavailable' ||
     msg.includes('the client is offline') ||
-    msg.includes('Failed to get document because the client is offline')
+    msg.includes('Failed to get document because the client is offline') ||
+    msg.includes('Failed to get document from cache') ||
+    msg.includes('Could not reach Cloud Firestore backend') ||
+    msg.includes('network-request-failed')
   );
 }
 
