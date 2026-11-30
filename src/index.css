@@ -61,22 +61,54 @@
 @keyframes tabFadeInMobile {
   from {
     opacity: 0;
-    transform: translateY(4px);
+    transform: translate3d(0, 4px, 0);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0);
   }
+}
+
+@keyframes modalBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes modalSheetIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-modal-backdrop {
+  animation: modalBackdropIn 120ms ease-out both;
+}
+
+.animate-modal-sheet {
+  animation: modalSheetIn 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
 }
 
 @media (max-width: 1023px) {
   .animate-tab-enter {
-    animation: tabFadeInMobile 180ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+    animation: tabFadeInMobile 160ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+    will-change: transform, opacity;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .animate-tab-enter {
+  .animate-tab-enter,
+  .animate-modal-backdrop,
+  .animate-modal-sheet {
     animation: none !important;
   }
 }

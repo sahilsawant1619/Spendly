@@ -15,6 +15,7 @@ import {
 } from 'recharts';
 import { BarChart2, CreditCard, PieChart as PieIcon, TrendingUp } from 'lucide-react';
 import { CurrencyCode, OverviewRange, Transaction } from '../../types/finance';
+import { useDiscreetMode } from '../../utils/discreetContext';
 import {
   calculateCategoryBreakdown,
   formatCurrency,
@@ -33,12 +34,13 @@ interface AnalyticsViewProps {
 
 type AnalyticsPeriod = OverviewRange | 'all_time';
 
-export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
+export const AnalyticsView: React.FC<AnalyticsViewProps> = React.memo(({
   transactions,
   selectedMonth,
   currency,
   onAddTransaction,
 }) => {
+  const discreetMode = useDiscreetMode();
   const [period, setPeriod] = useState<AnalyticsPeriod>('this_month');
 
   // Monthly Income vs Expense data across available recent months
@@ -254,7 +256,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                   axisLine={false}
                   tickLine={false}
                   tickFormatter={(v) =>
-                    isCurrencyMasked()
+                    discreetMode || isCurrencyMasked()
                       ? '••'
                       : v >= 1000
                       ? `${Math.round(v / 1000)}k`
@@ -318,7 +320,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                     axisLine={false}
                     tickLine={false}
                     tickFormatter={(v) =>
-                      isCurrencyMasked()
+                      discreetMode || isCurrencyMasked()
                         ? '••'
                         : v >= 1000
                         ? `${Math.round(v / 1000)}k`
@@ -476,4 +478,6 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
       </div>
     </div>
   );
-};
+});
+
+AnalyticsView.displayName = 'AnalyticsView';

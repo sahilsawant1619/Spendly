@@ -7,7 +7,7 @@ interface InsightPanelProps {
   onViewDetails: () => void;
 }
 
-export const InsightPanel: React.FC<InsightPanelProps> = ({ insight, onViewDetails }) => {
+export const InsightPanel: React.FC<InsightPanelProps> = React.memo(({ insight, onViewDetails }) => {
   return (
     <>
       {/* Mobile Compact Single-Row Insight Banner */}
@@ -148,4 +148,6 @@ export const InsightPanel: React.FC<InsightPanelProps> = ({ insight, onViewDetai
       </section>
     </>
   );
-};
+});
+
+InsightPanel.displayName = 'InsightPanel';

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   deleteUser,
   EmailAuthProvider,
@@ -52,6 +52,7 @@ import {
   Transaction,
   TransactionType,
 } from './types/finance';
+import { DiscreetModeContext } from './utils/discreetContext';
 import {
   calculateCategoryBreakdown,
   calculateFinancialInsight,
@@ -173,8 +174,18 @@ export default function App() {
   // Active Firestore listener unsubscribe registry for safe sign-out / account deletion teardown
   const activeUnsubsRef = useRef<(() => void)[]>([]);
   const signingOutRef = useRef<boolean>(false);
+  const savingTxRef = useRef<boolean>(false);
+  const deletingTxIdsRef = useRef<Set<string>>(new Set());
   const latestUserRef = useRef<User | null>(user);
   latestUserRef.current = user;
+  const latestSettingsRef = useRef<AppSettings>(settings);
+  latestSettingsRef.current = settings;
+  const latestTransactionsRef = useRef<Transaction[]>(transactions);
+  latestTransactionsRef.current = transactions;
+  const latestGoalsRef = useRef<FinancialGoal[]>(goals);
+  latestGoalsRef.current = goals;
+  const selectedMonthRef = useRef<string>(selectedMonth);
+  selectedMonthRef.current = selectedMonth;
 
   const userUid = user?.uid ?? null;
   const userEmailVerified = Boolean(user?.emailVerified);
@@ -216,7 +227,7 @@ export default function App() {
     };
   }, []);
 
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
     if (toastTimerRef.current) {
       window.clearTimeout(toastTimerRef.current);
@@ -224,7 +235,7 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => {
       setToastMessage(null);
     }, 3000);
-  };
+  }, []);
 
   // Automatically show offline popup for 3.5s when offline, and resume cloud sync when back online
   useEffect(() => {
@@ -494,7 +505,17 @@ export default function App() {
           userUid,
           (nextSettings) => {
             if (!cancelled) {
-              setSettings(nextSettings);
+              setSettings((prev) => {
+                if (
+                  prev.userName === nextSettings.userName &&
+                  prev.currency === nextSettings.currency &&
+                  prev.theme === nextSettings.theme &&
+                  prev.monthlyBudget === nextSettings.monthlyBudget
+                ) {
+                  return prev;
+                }
+                return nextSettings;
+              });
               try {
                 localStorage.setItem(settingsCacheKey, JSON.stringify(nextSettings));
               } catch {
@@ -612,8 +633,10 @@ export default function App() {
     [monthMetrics, settings.monthlyBudget, settings.currency, discreetMode]
   );
 
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+
   const dashboardRecentTransactions = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = deferredSearchQuery.trim().toLowerCase();
     return transactions
       .filter((tx) => {
         if (getMonthKey(tx.date) !== selectedMonth) return false;
@@ -622,7 +645,7 @@ export default function App() {
         return hay.includes(q);
       })
       .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
-  }, [transactions, selectedMonth, searchQuery]);
+  }, [transactions, selectedMonth, deferredSearchQuery]);
 
   const defaultTxDate = useMemo(() => {
     const today = getTodayISO();
@@ -718,7 +741,7 @@ export default function App() {
   const dismissedNotifCount = allNotifications.length - visibleNotifications.length;
   const hasWarningNotification = unseenNotifications.some((n) => n.tone === 'warn');
 
-  const handleSignOut = async () => {
+  const handleSignOut = useCallback(async () => {
     if (signingOutRef.current) return;
     signingOutRef.current = true;
     try {
@@ -740,7 +763,351 @@ export default function App() {
       // Reload ensures a brand-new Firestore instance initializes cleanly on the next login
       window.location.reload();
     }
-  };
+  }, [detachActiveListeners]);
+
+  const handleSelectTab = useCallback((tab: NavTab) => {
+    if (tab !== 'notifications') {
+      previousTabRef.current = tab;
+    }
+    setActiveTab(tab);
+  }, []);
+
+  const handleSearchSubmit = useCallback(() => {
+    handleSelectTab('transactions');
+  }, [handleSelectTab]);
+
+  const handleViewTransactions = useCallback(() => {
+    handleSelectTab('transactions');
+  }, [handleSelectTab]);
+
+  const handleViewAnalytics = useCallback(() => {
+    handleSelectTab('analytics');
+  }, [handleSelectTab]);
+
+  const handleReturnFromNotifications = useCallback(() => {
+    setActiveTab(previousTabRef.current || 'dashboard');
+  }, []);
+
+  const handleToggleNotifications = useCallback(() => {
+    setActiveTab((prev) => {
+      if (prev === 'notifications') {
+        return previousTabRef.current || 'dashboard';
+      }
+      previousTabRef.current = prev;
+      return 'notifications';
+    });
+  }, []);
+
+  const handleDismissNotification = useCallback((id: string) => {
+    setDismissedNotifIds((prev) => {
+      if (prev.includes(id)) return prev;
+      const next = [...prev, id];
+      saveDismissedNotificationIds(next);
+      return next;
+    });
+  }, []);
+
+  const handleClearAllNotifications = useCallback(() => {
+    setDismissedNotifIds((prev) => {
+      const next = Array.from(new Set([...prev, ...allNotifications.map((n) => n.id)]));
+      saveDismissedNotificationIds(next);
+      return next;
+    });
+  }, [allNotifications]);
+
+  const handleRestoreNotifications = useCallback(() => {
+    setDismissedNotifIds([]);
+    saveDismissedNotificationIds([]);
+  }, []);
+
+  const updateSettings = useCallback(async (next: AppSettings) => {
+    const uid = latestUserRef.current?.uid;
+    if (!uid) return;
+    const prev = latestSettingsRef.current;
+    if (
+      prev.userName === next.userName &&
+      prev.currency === next.currency &&
+      prev.theme === next.theme &&
+      prev.monthlyBudget === next.monthlyBudget
+    ) {
+      return;
+    }
+    setSettings(next);
+    try {
+      await updateUserSettingsDoc(uid, next);
+    } catch (err) {
+      setAsyncError(err instanceof Error ? err : new Error(String(err)));
+    }
+  }, []);
+
+  const handleToggleTheme = useCallback(() => {
+    const curr = latestSettingsRef.current;
+    void updateSettings({
+      ...curr,
+      theme: curr.theme === 'dark' ? 'light' : 'dark',
+    });
+  }, [updateSettings]);
+
+  const handleOpenAddTx = useCallback((type: TransactionType = 'expense') => {
+    setEditingTx(null);
+    setTxModalType(type);
+    setTxModalOpen(true);
+  }, []);
+
+  const handleOpenExpense = useCallback(() => {
+    handleOpenAddTx('expense');
+  }, [handleOpenAddTx]);
+
+  const handleOpenIncome = useCallback(() => {
+    handleOpenAddTx('income');
+  }, [handleOpenAddTx]);
+
+  const handleOpenEditTx = useCallback((tx: Transaction) => {
+    setEditingTx(tx);
+    setTxModalType(tx.type);
+    setTxModalOpen(true);
+  }, []);
+
+  const handleCloseTxModal = useCallback(() => {
+    setTxModalOpen(false);
+    setEditingTx(null);
+  }, []);
+
+  const handleSaveTx = useCallback(
+    async (data: Omit<Transaction, 'id' | 'createdAt'>, existingId?: string) => {
+      const uid = latestUserRef.current?.uid;
+      if (!uid) return;
+
+      if (existingId) {
+        if (savingTxRef.current) return;
+        savingTxRef.current = true;
+        try {
+          await updateTransactionDoc(uid, existingId, data);
+          showToast('Transaction updated.');
+        } catch (err) {
+          setTxModalOpen(false);
+          setEditingTx(null);
+          setAsyncError(err instanceof Error ? err : new Error(String(err)));
+        } finally {
+          savingTxRef.current = false;
+        }
+        return;
+      }
+
+      if (savingTxRef.current) return;
+      savingTxRef.current = true;
+
+      try {
+        if (txReceiptTimerRef.current) {
+          window.clearTimeout(txReceiptTimerRef.current);
+          txReceiptTimerRef.current = null;
+        }
+        if (txModalCloseTimerRef.current) {
+          window.clearTimeout(txModalCloseTimerRef.current);
+          txModalCloseTimerRef.current = null;
+        }
+
+        const recordedAt = Date.now();
+        const tagline = pickNextFinanceTagline(data.type);
+
+        // Immediately mount opaque overlay ABOVE the modal (zero Home screen flash)
+        setTxReceipt({
+          ...data,
+          recordedAt,
+          tagline,
+          phase: 'processing',
+        });
+
+        // Silently close the modal once the overlay has completely covered the screen
+        txModalCloseTimerRef.current = window.setTimeout(() => {
+          setTxModalOpen(false);
+          setEditingTx(null);
+          txModalCloseTimerRef.current = null;
+        }, 220);
+
+        await Promise.all([
+          createTransactionDoc(uid, data),
+          new Promise<void>((resolve) => {
+            window.setTimeout(resolve, 750);
+          }),
+        ]);
+
+        const txMonth = getMonthKey(data.date);
+        if (txMonth !== selectedMonthRef.current) {
+          setSelectedMonth(txMonth);
+        }
+
+        setTxReceipt({
+          ...data,
+          recordedAt,
+          tagline,
+          phase: 'confirmed',
+        });
+
+        txReceiptTimerRef.current = window.setTimeout(() => {
+          setTxReceipt((prev) => (prev ? { ...prev, phase: 'details' } : null));
+          txReceiptTimerRef.current = null;
+        }, 1200);
+      } catch (err) {
+        if (txModalCloseTimerRef.current) {
+          window.clearTimeout(txModalCloseTimerRef.current);
+          txModalCloseTimerRef.current = null;
+        }
+        setTxModalOpen(false);
+        setEditingTx(null);
+        setTxReceipt(null);
+        setAsyncError(err instanceof Error ? err : new Error(String(err)));
+      } finally {
+        savingTxRef.current = false;
+      }
+    },
+    [showToast]
+  );
+
+  const handleTransactionReceiptDone = useCallback(() => {
+    if (txReceiptTimerRef.current) {
+      window.clearTimeout(txReceiptTimerRef.current);
+      txReceiptTimerRef.current = null;
+    }
+    setTxReceipt(null);
+    handleSelectTab('dashboard');
+  }, [handleSelectTab]);
+
+  const handleDeleteTx = useCallback(
+    async (id: string) => {
+      const uid = latestUserRef.current?.uid;
+      if (!uid || deletingTxIdsRef.current.has(id)) return;
+      deletingTxIdsRef.current.add(id);
+      try {
+        await deleteTransactionDoc(uid, id);
+        showToast('Transaction deleted.');
+      } catch (err) {
+        setAsyncError(err instanceof Error ? err : new Error(String(err)));
+      } finally {
+        deletingTxIdsRef.current.delete(id);
+      }
+    },
+    [showToast]
+  );
+
+  const handleSaveGoal = useCallback(
+    async (data: Omit<FinancialGoal, 'id'>, existingId?: string) => {
+      const uid = latestUserRef.current?.uid;
+      if (!uid) return;
+      try {
+        if (existingId) {
+          await updateGoalDoc(uid, existingId, data);
+          showToast('Goal updated.');
+        } else {
+          await createGoalDoc(uid, data);
+          showToast('Savings goal created.');
+        }
+      } catch (err) {
+        setAsyncError(err instanceof Error ? err : new Error(String(err)));
+      }
+    },
+    [showToast]
+  );
+
+  const handleDeleteGoal = useCallback(
+    async (id: string) => {
+      const uid = latestUserRef.current?.uid;
+      if (!uid) return;
+      try {
+        await deleteGoalDoc(uid, id);
+        showToast('Goal removed.');
+      } catch (err) {
+        setAsyncError(err instanceof Error ? err : new Error(String(err)));
+      }
+    },
+    [showToast]
+  );
+
+  const handleContributeGoal = useCallback(
+    async (id: string, delta: number) => {
+      const uid = latestUserRef.current?.uid;
+      if (!uid) return;
+      const existing = latestGoalsRef.current.find((g) => g.id === id);
+      if (!existing) return;
+      try {
+        await contributeGoalDoc(uid, id, existing.currentAmount + delta);
+        showToast('Contribution added to goal.');
+      } catch (err) {
+        setAsyncError(err instanceof Error ? err : new Error(String(err)));
+      }
+    },
+    [showToast]
+  );
+
+  const handleOpenGoalModal = useCallback(() => {
+    setEditingGoal(null);
+    setGoalModalOpen(true);
+  }, []);
+
+  const handleEditGoalModal = useCallback((goal: FinancialGoal) => {
+    setEditingGoal(goal);
+    setGoalModalOpen(true);
+  }, []);
+
+  const handleCloseGoalModal = useCallback(() => {
+    setGoalModalOpen(false);
+    setEditingGoal(null);
+  }, []);
+
+  const handleOpenBudgetModal = useCallback(() => {
+    setBudgetModalOpen(true);
+  }, []);
+
+  const handleCloseBudgetModal = useCallback(() => {
+    setBudgetModalOpen(false);
+  }, []);
+
+  const handleSaveBudget = useCallback(
+    (budget: number) => {
+      void updateSettings({ ...latestSettingsRef.current, monthlyBudget: budget });
+      showToast('Monthly budget updated.');
+    },
+    [updateSettings, showToast]
+  );
+
+  const handleExportCSV = useCallback(
+    (list: Transaction[] = latestTransactionsRef.current, label = 'all') => {
+      if (list.length === 0) {
+        showToast('No transactions available to export.');
+        return;
+      }
+      exportTransactionsToCSV(list, `spendly-transactions-${label}.csv`);
+      showToast(`Exported ${list.length} transaction${list.length === 1 ? '' : 's'} to CSV.`);
+    },
+    [showToast]
+  );
+
+  const handleExportAllCSV = useCallback(() => {
+    handleExportCSV(latestTransactionsRef.current, 'all');
+  }, [handleExportCSV]);
+
+  const handleExportBackupCSV = useCallback(() => {
+    handleExportCSV(latestTransactionsRef.current, 'backup');
+  }, [handleExportCSV]);
+
+  const handleClearAll = useCallback(async () => {
+    const uid = latestUserRef.current?.uid;
+    if (!uid) return;
+    await clearUserCollections(uid);
+    setSelectedMonth(getMonthKey(getTodayISO()));
+    showToast('Account cleared. Ready for fresh entries.');
+  }, [showToast]);
+
+  const handleToggleDiscreetMode = useCallback((explicitNext?: boolean) => {
+    const uid = latestUserRef.current?.uid;
+    if (!uid) return;
+    setDiscreetMode((prev) => {
+      const next = typeof explicitNext === 'boolean' ? explicitNext : !prev;
+      setCurrencyMasking(next);
+      saveDiscreetModeOverride(uid, next);
+      return next;
+    });
+  }, []);
 
   // Auth loading state
   if (!authReady) {
@@ -870,176 +1237,6 @@ export default function App() {
     );
   }
 
-  // Firestore mutation handlers
-  const updateSettings = async (next: AppSettings) => {
-    setSettings(next);
-    try {
-      await updateUserSettingsDoc(user.uid, next);
-    } catch (err) {
-      setAsyncError(err instanceof Error ? err : new Error(String(err)));
-    }
-  };
-
-  const handleOpenAddTx = (type: TransactionType = 'expense') => {
-    setEditingTx(null);
-    setTxModalType(type);
-    setTxModalOpen(true);
-  };
-
-  const handleOpenEditTx = (tx: Transaction) => {
-    setEditingTx(tx);
-    setTxModalType(tx.type);
-    setTxModalOpen(true);
-  };
-
-  const handleSaveTx = async (
-    data: Omit<Transaction, 'id' | 'createdAt'>,
-    existingId?: string
-  ) => {
-    try {
-      if (existingId) {
-        await updateTransactionDoc(user.uid, existingId, data);
-        showToast('Transaction updated.');
-      } else {
-        if (txReceiptTimerRef.current) {
-          window.clearTimeout(txReceiptTimerRef.current);
-          txReceiptTimerRef.current = null;
-        }
-        if (txModalCloseTimerRef.current) {
-          window.clearTimeout(txModalCloseTimerRef.current);
-          txModalCloseTimerRef.current = null;
-        }
-
-        const recordedAt = Date.now();
-        const tagline = pickNextFinanceTagline(data.type);
-
-        // Immediately mount opaque overlay ABOVE the modal (zero Home screen flash)
-        setTxReceipt({
-          ...data,
-          recordedAt,
-          tagline,
-          phase: 'processing',
-        });
-
-        // Silently close the modal once the overlay has completely covered the screen
-        txModalCloseTimerRef.current = window.setTimeout(() => {
-          setTxModalOpen(false);
-          setEditingTx(null);
-          txModalCloseTimerRef.current = null;
-        }, 220);
-
-        await Promise.all([
-          createTransactionDoc(user.uid, data),
-          new Promise<void>((resolve) => {
-            window.setTimeout(resolve, 750);
-          }),
-        ]);
-
-        const txMonth = getMonthKey(data.date);
-        if (txMonth !== selectedMonth) {
-          setSelectedMonth(txMonth);
-        }
-
-        setTxReceipt({
-          ...data,
-          recordedAt,
-          tagline,
-          phase: 'confirmed',
-        });
-
-        txReceiptTimerRef.current = window.setTimeout(() => {
-          setTxReceipt((prev) => (prev ? { ...prev, phase: 'details' } : null));
-          txReceiptTimerRef.current = null;
-        }, 1200);
-      }
-    } catch (err) {
-      if (txModalCloseTimerRef.current) {
-        window.clearTimeout(txModalCloseTimerRef.current);
-        txModalCloseTimerRef.current = null;
-      }
-      setTxModalOpen(false);
-      setEditingTx(null);
-      setTxReceipt(null);
-      setAsyncError(err instanceof Error ? err : new Error(String(err)));
-    }
-  };
-
-  const handleTransactionReceiptDone = () => {
-    if (txReceiptTimerRef.current) {
-      window.clearTimeout(txReceiptTimerRef.current);
-      txReceiptTimerRef.current = null;
-    }
-    setTxReceipt(null);
-    handleSelectTab('dashboard');
-  };
-
-  const handleDeleteTx = async (id: string) => {
-    try {
-      await deleteTransactionDoc(user.uid, id);
-      showToast('Transaction deleted.');
-    } catch (err) {
-      setAsyncError(err instanceof Error ? err : new Error(String(err)));
-    }
-  };
-
-  const handleSaveGoal = async (data: Omit<FinancialGoal, 'id'>, existingId?: string) => {
-    try {
-      if (existingId) {
-        await updateGoalDoc(user.uid, existingId, data);
-        showToast('Goal updated.');
-      } else {
-        await createGoalDoc(user.uid, data);
-        showToast('Savings goal created.');
-      }
-    } catch (err) {
-      setAsyncError(err instanceof Error ? err : new Error(String(err)));
-    }
-  };
-
-  const handleDeleteGoal = async (id: string) => {
-    try {
-      await deleteGoalDoc(user.uid, id);
-      showToast('Goal removed.');
-    } catch (err) {
-      setAsyncError(err instanceof Error ? err : new Error(String(err)));
-    }
-  };
-
-  const handleContributeGoal = async (id: string, delta: number) => {
-    const existing = goals.find((g) => g.id === id);
-    if (!existing) return;
-    try {
-      await contributeGoalDoc(user.uid, id, existing.currentAmount + delta);
-      showToast('Contribution added to goal.');
-    } catch (err) {
-      setAsyncError(err instanceof Error ? err : new Error(String(err)));
-    }
-  };
-
-  const handleExportCSV = (list: Transaction[] = transactions, label = 'all') => {
-    if (list.length === 0) {
-      showToast('No transactions available to export.');
-      return;
-    }
-    exportTransactionsToCSV(list, `spendly-transactions-${label}.csv`);
-    showToast(`Exported ${list.length} transaction${list.length === 1 ? '' : 's'} to CSV.`);
-  };
-
-  const handleClearAll = async () => {
-    await clearUserCollections(user.uid);
-    setSelectedMonth(getMonthKey(getTodayISO()));
-    showToast('Account cleared. Ready for fresh entries.');
-  };
-
-  const handleToggleDiscreetMode = (explicitNext?: boolean) => {
-    setDiscreetMode((prev) => {
-      const next = typeof explicitNext === 'boolean' ? explicitNext : !prev;
-      setCurrencyMasking(next);
-      saveDiscreetModeOverride(user.uid, next);
-      return next;
-    });
-  };
-
   const providerIds = user.providerData.map((p) => p.providerId);
   const hasPasswordProvider = providerIds.includes('password');
   const hasGoogleProvider = providerIds.includes('google.com');
@@ -1113,50 +1310,13 @@ export default function App() {
     }
   };
 
-  const handleSelectTab = (tab: NavTab) => {
-    if (tab !== 'notifications') {
-      previousTabRef.current = tab;
-    }
-    setActiveTab(tab);
-  };
-
-  const handleToggleNotifications = () => {
-    if (activeTab === 'notifications') {
-      setActiveTab(previousTabRef.current || 'dashboard');
-    } else {
-      previousTabRef.current = activeTab;
-      setActiveTab('notifications');
-    }
-  };
-
-  const handleDismissNotification = (id: string) => {
-    setDismissedNotifIds((prev) => {
-      if (prev.includes(id)) return prev;
-      const next = [...prev, id];
-      saveDismissedNotificationIds(next);
-      return next;
-    });
-  };
-
-  const handleClearAllNotifications = () => {
-    const next = Array.from(
-      new Set([...dismissedNotifIds, ...allNotifications.map((n) => n.id)])
-    );
-    setDismissedNotifIds(next);
-    saveDismissedNotificationIds(next);
-  };
-
-  const handleRestoreNotifications = () => {
-    setDismissedNotifIds([]);
-    saveDismissedNotificationIds([]);
-  };
-
   return (
+    <DiscreetModeContext.Provider value={discreetMode}>
     <div className="min-h-screen flex bg-[#F8F9F7] dark:bg-[#0E1210] text-[#181C19] dark:text-[#EDF2EE]">
       <Sidebar
         activeTab={activeTab}
         onSelectTab={handleSelectTab}
-        onOpenBudgetModal={() => setBudgetModalOpen(true)}
+        onOpenBudgetModal={handleOpenBudgetModal}
         monthlyBudget={settings.monthlyBudget}
         currency={settings.currency}
       />
@@ -1165,7 +1325,7 @@ export default function App() {
         <Header
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
-          onSearchSubmit={() => handleSelectTab('transactions')}
+          onSearchSubmit={handleSearchSubmit}
           userName={settings.userName}
           userEmail={user.email}
           userPhotoUrl={
@@ -1174,16 +1334,11 @@ export default function App() {
             null
           }
           theme={settings.theme}
-          onToggleTheme={() =>
-            void updateSettings({
-              ...settings,
-              theme: settings.theme === 'dark' ? 'light' : 'dark',
-            })
-          }
+          onToggleTheme={handleToggleTheme}
           discreetMode={discreetMode}
-          onToggleDiscreetMode={() => handleToggleDiscreetMode()}
+          onToggleDiscreetMode={handleToggleDiscreetMode}
           onNavigate={handleSelectTab}
-          onSignOut={() => void handleSignOut()}
+          onSignOut={handleSignOut}
           notificationCount={unseenNotifications.length}
           hasWarningNotification={hasWarningNotification}
           isNotificationsActive={activeTab === 'notifications'}
@@ -1317,14 +1472,14 @@ export default function App() {
                         range={overviewRange}
                         onRangeChange={setOverviewRange}
                         currency={settings.currency}
-                        onAddExpense={() => handleOpenAddTx('expense')}
+                        onAddExpense={handleOpenExpense}
                       />
                     </div>
                     <div className="lg:col-span-4 flex">
                       <div className="w-full flex flex-col">
                         <InsightPanel
                           insight={financialInsight}
-                          onViewDetails={() => setActiveTab('analytics')}
+                          onViewDetails={handleViewAnalytics}
                         />
                       </div>
                     </div>
@@ -1336,21 +1491,18 @@ export default function App() {
                       <RecentTransactions
                         transactions={dashboardRecentTransactions}
                         currency={settings.currency}
-                        onViewAll={() => setActiveTab('transactions')}
+                        onViewAll={handleViewTransactions}
                         onEdit={handleOpenEditTx}
-                        onDelete={(id) => void handleDeleteTx(id)}
-                        onAddFirst={() => handleOpenAddTx('expense')}
+                        onDelete={handleDeleteTx}
+                        onAddFirst={handleOpenExpense}
                       />
                     </div>
                     <div className="hidden lg:block lg:col-span-4">
                       <QuickActions
-                        onAddExpense={() => handleOpenAddTx('expense')}
-                        onAddIncome={() => handleOpenAddTx('income')}
-                        onSetGoal={() => {
-                          setEditingGoal(null);
-                          setGoalModalOpen(true);
-                        }}
-                        onExportData={() => handleExportCSV(transactions, 'all')}
+                        onAddExpense={handleOpenExpense}
+                        onAddIncome={handleOpenIncome}
+                        onSetGoal={handleOpenGoalModal}
+                        onExportData={handleExportAllCSV}
                       />
                     </div>
                   </div>
@@ -1364,9 +1516,9 @@ export default function App() {
                   searchQuery={searchQuery}
                   onSearchChange={setSearchQuery}
                   availableMonths={availableMonths}
-                  onAddTransaction={(t) => handleOpenAddTx(t || 'expense')}
+                  onAddTransaction={handleOpenAddTx}
                   onEditTransaction={handleOpenEditTx}
-                  onDeleteTransaction={(id) => void handleDeleteTx(id)}
+                  onDeleteTransaction={handleDeleteTx}
                 />
               )}
 
@@ -1375,7 +1527,7 @@ export default function App() {
                   transactions={transactions}
                   selectedMonth={selectedMonth}
                   currency={settings.currency}
-                  onAddTransaction={() => handleOpenAddTx('expense')}
+                  onAddTransaction={handleOpenExpense}
                 />
               )}
 
@@ -1385,17 +1537,11 @@ export default function App() {
                   currency={settings.currency}
                   monthlyBudget={settings.monthlyBudget}
                   currentMonthExpenses={monthMetrics.totalExpenses}
-                  onOpenBudgetModal={() => setBudgetModalOpen(true)}
-                  onAddGoal={() => {
-                    setEditingGoal(null);
-                    setGoalModalOpen(true);
-                  }}
-                  onEditGoal={(goal) => {
-                    setEditingGoal(goal);
-                    setGoalModalOpen(true);
-                  }}
-                  onDeleteGoal={(id) => void handleDeleteGoal(id)}
-                  onContributeGoal={(id, delta) => void handleContributeGoal(id, delta)}
+                  onOpenBudgetModal={handleOpenBudgetModal}
+                  onAddGoal={handleOpenGoalModal}
+                  onEditGoal={handleEditGoalModal}
+                  onDeleteGoal={handleDeleteGoal}
+                  onContributeGoal={handleContributeGoal}
                 />
               )}
 
@@ -1406,8 +1552,8 @@ export default function App() {
                   availableMonths={availableMonths}
                   onSelectMonth={setSelectedMonth}
                   currency={settings.currency}
-                  onExportMonthCSV={(list, month) => handleExportCSV(list, month)}
-                  onExportAllCSV={() => handleExportCSV(transactions, 'all')}
+                  onExportMonthCSV={handleExportCSV}
+                  onExportAllCSV={handleExportAllCSV}
                 />
               )}
 
@@ -1418,7 +1564,7 @@ export default function App() {
                   onDismiss={handleDismissNotification}
                   onClearAll={handleClearAllNotifications}
                   onRestore={handleRestoreNotifications}
-                  onBack={() => setActiveTab(previousTabRef.current || 'dashboard')}
+                  onBack={handleReturnFromNotifications}
                 />
               )}
 
@@ -1437,14 +1583,12 @@ export default function App() {
                   discreetMode={discreetMode}
                   currentMonthExpenses={monthMetrics.totalExpenses}
                   transactionCount={transactions.length}
-                  onUpdateSettings={(next) => {
-                    void updateSettings(next);
-                  }}
-                  onToggleDiscreetMode={(next) => handleToggleDiscreetMode(next)}
-                  onExportCSV={() => handleExportCSV(transactions, 'backup')}
+                  onUpdateSettings={updateSettings}
+                  onToggleDiscreetMode={handleToggleDiscreetMode}
+                  onExportCSV={handleExportBackupCSV}
                   onClearAllData={handleClearAll}
                   onDeleteAccount={handleDeleteAccount}
-                  onSignOut={() => void handleSignOut()}
+                  onSignOut={handleSignOut}
                 />
               )}
             </div>
@@ -1458,21 +1602,15 @@ export default function App() {
         initialType={txModalType}
         editingTransaction={editingTx}
         defaultDate={defaultTxDate}
-        onClose={() => {
-          setTxModalOpen(false);
-          setEditingTx(null);
-        }}
-        onSave={(data, existingId) => void handleSaveTx(data, existingId)}
+        onClose={handleCloseTxModal}
+        onSave={handleSaveTx}
       />
 
       <GoalModal
         isOpen={goalModalOpen}
         editingGoal={editingGoal}
-        onClose={() => {
-          setGoalModalOpen(false);
-          setEditingGoal(null);
-        }}
-        onSave={(data, existingId) => void handleSaveGoal(data, existingId)}
+        onClose={handleCloseGoalModal}
+        onSave={handleSaveGoal}
       />
 
       <BudgetModal
@@ -1480,11 +1618,8 @@ export default function App() {
         currentBudget={settings.monthlyBudget}
         currentMonthExpenses={monthMetrics.totalExpenses}
         currency={settings.currency}
-        onClose={() => setBudgetModalOpen(false)}
-        onSave={(budget) => {
-          void updateSettings({ ...settings, monthlyBudget: budget });
-          showToast('Monthly budget updated.');
-        }}
+        onClose={handleCloseBudgetModal}
+        onSave={handleSaveBudget}
       />
 
       {/* Google Pay Style Animated Transaction Confirmation */}
@@ -1499,7 +1634,7 @@ export default function App() {
       {firestoreReady && activeTab === 'dashboard' && (
         <button
           type="button"
-          onClick={() => handleOpenAddTx('expense')}
+          onClick={handleOpenExpense}
           aria-label="Add Transaction"
           className="lg:hidden fixed right-4 bottom-[calc(72px+env(safe-area-inset-bottom))] z-20 w-[52px] h-[52px] rounded-full bg-[#144E2D] hover:bg-[#0E3A21] dark:bg-[#1E6B3F] text-white shadow-lg flex items-center justify-center active:scale-95 transition-transform cursor-pointer no-print"
         >
@@ -1519,5 +1654,6 @@ export default function App() {
         </div>
       )}
     </div>
+    </DiscreetModeContext.Provider>
   );
 }

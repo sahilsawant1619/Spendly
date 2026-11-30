@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { CurrencyCode, Transaction } from '../../types/finance';
 import { getCategoryMeta } from '../../utils/categories';
+import { useDiscreetMode } from '../../utils/discreetContext';
 import {
   formatShortDate,
   formatShortMonthDay,
@@ -25,7 +26,7 @@ interface RecentTransactionsProps {
   onAddFirst: () => void;
 }
 
-export const RecentTransactions: React.FC<RecentTransactionsProps> = ({
+export const RecentTransactions: React.FC<RecentTransactionsProps> = React.memo(({
   transactions,
   currency,
   onViewAll,
@@ -33,6 +34,7 @@ export const RecentTransactions: React.FC<RecentTransactionsProps> = ({
   onDelete,
   onAddFirst,
 }) => {
+  useDiscreetMode();
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -189,4 +191,6 @@ export const RecentTransactions: React.FC<RecentTransactionsProps> = ({
       )}
     </section>
   );
-};
+});
+
+RecentTransactions.displayName = 'RecentTransactions';

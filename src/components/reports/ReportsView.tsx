@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Download, Printer } from 'lucide-react';
 import { CurrencyCode, Transaction } from '../../types/finance';
+import { useDiscreetMode } from '../../utils/discreetContext';
 import {
   calculateCategoryBreakdown,
   calculateMonthMetrics,
@@ -23,7 +24,7 @@ interface ReportsViewProps {
 
 type ReportTab = 'categories' | 'transactions';
 
-export const ReportsView: React.FC<ReportsViewProps> = ({
+export const ReportsView: React.FC<ReportsViewProps> = React.memo(({
   transactions,
   selectedMonth,
   availableMonths,
@@ -31,6 +32,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   currency,
   onExportMonthCSV,
 }) => {
+  useDiscreetMode();
   const [activeTab, setActiveTab] = useState<ReportTab>('categories');
 
   const monthTransactions = useMemo(
@@ -321,4 +323,6 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       </section>
     </div>
   );
-};
+});
+
+ReportsView.displayName = 'ReportsView';

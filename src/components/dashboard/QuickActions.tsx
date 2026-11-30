@@ -8,7 +8,7 @@ interface QuickActionsProps {
   onExportData: () => void;
 }
 
-export const QuickActions: React.FC<QuickActionsProps> = ({
+export const QuickActions: React.FC<QuickActionsProps> = React.memo(({
   onAddExpense,
   onAddIncome,
   onSetGoal,
@@ -65,4 +65,6 @@ export const QuickActions: React.FC<QuickActionsProps> = ({
       </div>
     </section>
   );
-};
+});
+
+QuickActions.displayName = 'QuickActions';

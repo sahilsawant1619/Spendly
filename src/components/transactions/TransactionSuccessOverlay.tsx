@@ -8,6 +8,7 @@ import {
   TransactionType,
 } from '../../types/finance';
 import { getCategoryMeta } from '../../utils/categories';
+import { useDiscreetMode } from '../../utils/discreetContext';
 import { formatShortDate, formatSignedCurrency } from '../../utils/finance';
 
 export interface CompletedTransactionReceipt {
@@ -135,12 +136,13 @@ function formatRecordedTime(timestamp: number): string {
   }
 }
 
-export const TransactionSuccessOverlay: React.FC<TransactionSuccessOverlayProps> = ({
+export const TransactionSuccessOverlay: React.FC<TransactionSuccessOverlayProps> = React.memo(({
   receipt,
   currency,
   isOnline = true,
   onDone,
 }) => {
+  useDiscreetMode();
   const [showSavedPopup, setShowSavedPopup] = useState(false);
 
   // Lock background scroll while overlay is open
@@ -241,8 +243,8 @@ export const TransactionSuccessOverlay: React.FC<TransactionSuccessOverlayProps>
             <div className="flex-1 flex flex-col items-center justify-center px-5 pt-8 pb-5 w-full max-w-md mx-auto">
               {/* Top Confirmation Emblem + Amount (smoothly glides upward as details appear) */}
               <motion.div
-                layout="position"
-                transition={{ duration: 0.52, ease: [0.22, 1, 0.36, 1] }}
+                animate={{ y: isDetails ? -4 : 0 }}
+                transition={{ duration: 0.44, ease: [0.22, 1, 0.36, 1] }}
                 className="flex flex-col items-center text-center w-full"
               >
                 <div className="relative flex items-center justify-center w-32 h-32">
@@ -257,11 +259,11 @@ export const TransactionSuccessOverlay: React.FC<TransactionSuccessOverlayProps>
                     transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
                     className="absolute inset-0 flex items-center justify-center pointer-events-none"
                   >
-                    {/* Soft Breathing Emerald Aura */}
+                    {/* Soft Breathing Emerald Aura (radial gradient avoids mobile blur-xl rasterization) */}
                     <motion.div
-                      animate={{ scale: [0.92, 1.12, 0.92], opacity: [0.22, 0.42, 0.22] }}
+                      animate={{ scale: [0.92, 1.12, 0.92], opacity: [0.3, 0.55, 0.3] }}
                       transition={{ repeat: Infinity, duration: 1.8, ease: 'easeInOut' }}
-                      className="absolute w-24 h-24 rounded-full bg-[#16A34A]/20 dark:bg-[#34D399]/20 blur-xl"
+                      className="absolute w-28 h-28 rounded-full bg-[radial-gradient(circle,rgba(22,163,74,0.24)_0%,transparent_70%)] dark:bg-[radial-gradient(circle,rgba(52,211,153,0.24)_0%,transparent_70%)]"
                     />
 
                     {/* Outer Counter-Rotating Hairline Precision Ring */}
@@ -337,7 +339,7 @@ export const TransactionSuccessOverlay: React.FC<TransactionSuccessOverlayProps>
                             ? { repeat: Infinity, duration: 3.6, ease: 'easeInOut' }
                             : { duration: 0.7, ease: [0.16, 1, 0.3, 1] }
                         }
-                        className="absolute w-24 h-24 rounded-full bg-gradient-to-tr from-[#144E2D]/35 via-[#16A34A]/35 to-[#D4AF37]/25 dark:from-[#1E7E45]/40 dark:via-[#34D399]/35 dark:to-[#FDE68A]/20 blur-xl pointer-events-none"
+                        className="absolute w-28 h-28 rounded-full bg-[radial-gradient(circle,rgba(22,163,74,0.28)_0%,rgba(212,175,55,0.12)_48%,transparent_72%)] dark:bg-[radial-gradient(circle,rgba(52,211,153,0.26)_0%,rgba(253,230,138,0.1)_48%,transparent_72%)] pointer-events-none"
                       />
 
                       {/* Silk Concentric Ripple Wave 1 (Soft Fill) */}
@@ -790,4 +792,6 @@ export const TransactionSuccessOverlay: React.FC<TransactionSuccessOverlayProps>
       </AnimatePresence>
     </MotionConfig>
   );
-};
+});
+
+TransactionSuccessOverlay.displayName = 'TransactionSuccessOverlay';

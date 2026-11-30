@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useDeferredValue, useMemo, useState } from 'react';
 import {
   ArrowUpDown,
   Edit3,
@@ -16,6 +16,7 @@ import {
   Transaction,
 } from '../../types/finance';
 import { getCategoryMeta } from '../../utils/categories';
+import { useDiscreetMode } from '../../utils/discreetContext';
 import {
   formatCurrency,
   formatMonthLabel,
@@ -39,7 +40,7 @@ interface TransactionsViewProps {
 
 type SortOption = 'date_desc' | 'date_asc' | 'amount_desc' | 'amount_asc';
 
-export const TransactionsView: React.FC<TransactionsViewProps> = ({
+export const TransactionsView: React.FC<TransactionsViewProps> = React.memo(({
   transactions,
   currency,
   searchQuery,
@@ -49,11 +50,13 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
   onEditTransaction,
   onDeleteTransaction,
 }) => {
+  useDiscreetMode();
   const [typeFilter, setTypeFilter] = useState<'all' | 'expense' | 'income'>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [monthFilter, setMonthFilter] = useState<string>('all');
   const [sortBy, setSortBy] = useState<SortOption>('date_desc');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const deferredSearchQuery = useDeferredValue(searchQuery);
 
   const allCategories = useMemo(
     () => Array.from(new Set([...EXPENSE_CATEGORIES, ...INCOME_CATEGORIES])),
@@ -61,7 +64,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
   );
 
   const filteredTransactions = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = deferredSearchQuery.trim().toLowerCase();
     const list = transactions.filter((tx) => {
       if (typeFilter !== 'all' && tx.type !== typeFilter) return false;
       if (categoryFilter !== 'all' && tx.category !== categoryFilter) return false;
@@ -86,7 +89,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
           return b.date.localeCompare(a.date) || b.createdAt - a.createdAt;
       }
     });
-  }, [transactions, typeFilter, categoryFilter, monthFilter, searchQuery, sortBy]);
+  }, [transactions, typeFilter, categoryFilter, monthFilter, deferredSearchQuery, sortBy]);
 
   const summary = useMemo(() => {
     const income = filteredTransactions
@@ -608,4 +611,6 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
       </div>
     </div>
   );
-};
+});
+
+TransactionsView.displayName = 'TransactionsView';

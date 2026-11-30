@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { CurrencyCode, NavTab } from '../../types/finance';
+import { useDiscreetMode } from '../../utils/discreetContext';
 import { formatCurrency } from '../../utils/finance';
 
 interface SidebarProps {
@@ -63,13 +64,14 @@ export function SpendlyLogo({ className = '' }: { className?: string }) {
   );
 }
 
-export const Sidebar: React.FC<SidebarProps> = ({
+export const Sidebar: React.FC<SidebarProps> = React.memo(({
   activeTab,
   onSelectTab,
   onOpenBudgetModal,
   monthlyBudget,
   currency,
 }) => {
+  useDiscreetMode();
   const [moreOpen, setMoreOpen] = useState(false);
 
   const mobilePrimaryTabs: NavTab[] = ['dashboard', 'transactions', 'analytics', 'goals'];
@@ -168,7 +170,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Mobile Bottom Navigation */}
       <nav
         aria-label="Mobile Navigation"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-[#121714]/95 backdrop-blur-md border-t border-[#EAECE8] dark:border-[#222924] grid grid-cols-5 h-[58px] px-1 pb-[env(safe-area-inset-bottom)] no-print"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white dark:bg-[#121714] border-t border-[#EAECE8] dark:border-[#222924] grid grid-cols-5 h-[58px] px-1 pb-[env(safe-area-inset-bottom)] no-print"
       >
         {NAV_ITEMS.filter((i) => mobilePrimaryTabs.includes(i.id)).map(
           ({ id, label, Icon }) => {
@@ -228,7 +230,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Mobile "More" Sheet */}
       {moreOpen && (
         <div
-          className="lg:hidden fixed inset-0 z-40 bg-black/40 backdrop-blur-[1px] flex items-end no-print"
+          className="lg:hidden fixed inset-0 z-40 bg-black/45 flex items-end no-print animate-modal-backdrop"
           onClick={() => setMoreOpen(false)}
         >
           <div
@@ -307,4 +309,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       )}
     </>
   );
-};
+});
+
+Sidebar.displayName = 'Sidebar';

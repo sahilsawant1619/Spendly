@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import { Calculator, Delete, X } from 'lucide-react';
 import {
   Category,
@@ -136,67 +135,56 @@ interface TransactionModalProps {
   editingTransaction?: Transaction | null;
   defaultDate?: string;
   onClose: () => void;
-  onSave: (data: Omit<Transaction, 'id' | 'createdAt'>, existingId?: string) => void;
+  onSave: (data: Omit<Transaction, 'id' | 'createdAt'>, existingId?: string) => void | Promise<void>;
 }
 
-export const TransactionModal: React.FC<TransactionModalProps> = ({
-  isOpen,
+const TransactionModalContent: React.FC<Omit<TransactionModalProps, 'isOpen'>> = ({
   initialType = 'expense',
   editingTransaction,
   defaultDate,
   onClose,
   onSave,
 }) => {
-  const [activeTab, setActiveTab] = useState<ModalTab>(initialType);
-  const [type, setType] = useState<TransactionType>(initialType);
-  const [title, setTitle] = useState('');
-  const [amount, setAmount] = useState('');
-  const [category, setCategory] = useState<Category>(
-    initialType === 'income' ? 'Salary' : 'Food & Dining'
+  const [activeTab, setActiveTab] = useState<ModalTab>(() =>
+    editingTransaction ? editingTransaction.type : initialType
   );
-  const [date, setDate] = useState(defaultDate || getTodayISO());
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('UPI');
-  const [notes, setNotes] = useState('');
+  const [type, setType] = useState<TransactionType>(() =>
+    editingTransaction ? editingTransaction.type : initialType
+  );
+  const [title, setTitle] = useState(() => editingTransaction?.title ?? '');
+  const [amount, setAmount] = useState(() =>
+    editingTransaction ? String(editingTransaction.amount) : ''
+  );
+  const [category, setCategory] = useState<Category>(() =>
+    editingTransaction
+      ? editingTransaction.category
+      : initialType === 'income'
+      ? 'Salary'
+      : 'Food & Dining'
+  );
+  const [date, setDate] = useState(
+    () => editingTransaction?.date ?? (defaultDate || getTodayISO())
+  );
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(() =>
+    editingTransaction
+      ? editingTransaction.paymentMethod
+      : initialType === 'income'
+      ? 'Bank Transfer'
+      : 'UPI'
+  );
+  const [notes, setNotes] = useState(() => editingTransaction?.notes ?? '');
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Calculator state
-  const [calcExpr, setCalcExpr] = useState('0');
+  const [calcExpr, setCalcExpr] = useState(() =>
+    editingTransaction ? String(editingTransaction.amount) : '0'
+  );
   const [justEvaluated, setJustEvaluated] = useState(false);
   const [calcError, setCalcError] = useState<string | null>(null);
 
   const titleInputRef = useRef<HTMLInputElement | null>(null);
-
   const submittingRef = useRef(false);
-
-  useEffect(() => {
-    submittingRef.current = false;
-    if (!isOpen) return;
-    setErrors({});
-    setCalcError(null);
-    setJustEvaluated(false);
-
-    if (editingTransaction) {
-      setActiveTab(editingTransaction.type);
-      setType(editingTransaction.type);
-      setTitle(editingTransaction.title);
-      setAmount(String(editingTransaction.amount));
-      setCalcExpr(String(editingTransaction.amount));
-      setCategory(editingTransaction.category);
-      setDate(editingTransaction.date);
-      setPaymentMethod(editingTransaction.paymentMethod);
-      setNotes(editingTransaction.notes || '');
-    } else {
-      setActiveTab(initialType);
-      setType(initialType);
-      setTitle('');
-      setAmount('');
-      setCalcExpr('0');
-      setCategory(initialType === 'income' ? 'Salary' : 'Food & Dining');
-      setDate(defaultDate || getTodayISO());
-      setPaymentMethod(initialType === 'income' ? 'Bank Transfer' : 'UPI');
-      setNotes('');
-    }
-  }, [isOpen, editingTransaction, initialType, defaultDate]);
 
   const availableCategories =
     type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
@@ -358,7 +346,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   };
 
   useEffect(() => {
-    if (!isOpen || activeTab !== 'calculator') return;
+    if (activeTab !== 'calculator') return;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (e.key >= '0' && e.key <= '9') {
@@ -387,7 +375,6 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
-    isOpen,
     activeTab,
     handleCalcDigit,
     handleCalcDecimal,
@@ -426,46 +413,43 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     if (!validate()) return;
 
     submittingRef.current = true;
-    onSave(
-      {
-        title: title.trim(),
-        amount: Math.round(Number(amount) * 100) / 100,
-        type,
-        category,
-        date,
-        paymentMethod,
-        notes: notes.trim() || undefined,
-      },
-      editingTransaction?.id
-    );
+    setIsSubmitting(true);
+    void Promise.resolve(
+      onSave(
+        {
+          title: title.trim(),
+          amount: Math.round(Number(amount) * 100) / 100,
+          type,
+          category,
+          date,
+          paymentMethod,
+          notes: notes.trim() || undefined,
+        },
+        editingTransaction?.id
+      )
+    ).catch(() => {
+      submittingRef.current = false;
+      setIsSubmitting(false);
+    });
     if (editingTransaction) {
       onClose();
     }
   };
 
   return (
-    <MotionConfig reducedMotion="user">
-      <AnimatePresence>
-        {isOpen && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.16, ease: 'easeOut' }}
-            className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="tx-modal-title"
-            onClick={onClose}
-          >
-            <motion.div
-              initial={{ opacity: 0, y: 16 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 12 }}
-              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-              className="w-full max-w-lg bg-white dark:bg-[#151B17] rounded-t-2xl sm:rounded-2xl border-t sm:border border-[#EAECE8] dark:border-[#263029] shadow-xl overflow-hidden"
-              onClick={(e) => e.stopPropagation()}
-            >
+    <div
+      className="fixed inset-0 z-50 bg-black/50 sm:bg-black/45 sm:backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4 animate-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="tx-modal-title"
+      onClick={() => {
+        if (!isSubmitting) onClose();
+      }}
+    >
+      <div
+        className="w-full max-w-lg bg-white dark:bg-[#151B17] rounded-t-2xl sm:rounded-2xl border-t sm:border border-[#EAECE8] dark:border-[#263029] shadow-xl overflow-hidden animate-modal-sheet"
+        onClick={(e) => e.stopPropagation()}
+      >
               <div className="sm:hidden flex justify-center pt-2.5 pb-0.5">
                 <div className="w-9 h-1 rounded-full bg-[#DCE1DA] dark:bg-[#2F3A32]" />
               </div>
@@ -841,18 +825,44 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                       </button>
                       <button
                         type="submit"
-                        className="h-11 sm:h-auto px-4 sm:px-5 sm:py-2.5 rounded-xl bg-[#144E2D] hover:bg-[#0E3A21] dark:bg-[#1E6B3F] dark:hover:bg-[#185733] text-white text-sm font-semibold transition-colors cursor-pointer"
+                        disabled={isSubmitting}
+                        className="h-11 sm:h-auto px-4 sm:px-5 sm:py-2.5 rounded-xl bg-[#144E2D] hover:bg-[#0E3A21] dark:bg-[#1E6B3F] dark:hover:bg-[#185733] text-white text-sm font-semibold transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                       >
-                        {editingTransaction ? 'Save Changes' : 'Save Transaction'}
+                        {isSubmitting
+                          ? 'Saving...'
+                          : editingTransaction
+                          ? 'Save Changes'
+                          : 'Save Transaction'}
                       </button>
                     </div>
                   </>
                 )}
               </form>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </MotionConfig>
+      </div>
+    </div>
   );
 };
+
+export const TransactionModal: React.FC<TransactionModalProps> = React.memo(({
+  isOpen,
+  initialType,
+  editingTransaction,
+  defaultDate,
+  onClose,
+  onSave,
+}) => {
+  if (!isOpen) return null;
+
+  return (
+    <TransactionModalContent
+      key={editingTransaction?.id || `new-${initialType || 'expense'}`}
+      initialType={initialType}
+      editingTransaction={editingTransaction}
+      defaultDate={defaultDate}
+      onClose={onClose}
+      onSave={onSave}
+    />
+  );
+});
+
+TransactionModal.displayName = 'TransactionModal';

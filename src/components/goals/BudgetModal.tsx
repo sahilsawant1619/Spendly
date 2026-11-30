@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Wallet, X } from 'lucide-react';
 import { CurrencyCode } from '../../types/finance';
+import { useDiscreetMode } from '../../utils/discreetContext';
 import { formatCurrency } from '../../utils/finance';
 
 interface BudgetModalProps {
@@ -12,7 +13,7 @@ interface BudgetModalProps {
   onSave: (budget: number) => void;
 }
 
-export const BudgetModal: React.FC<BudgetModalProps> = ({
+export const BudgetModal: React.FC<BudgetModalProps> = React.memo(({
   isOpen,
   currentBudget,
   currentMonthExpenses,
@@ -20,6 +21,7 @@ export const BudgetModal: React.FC<BudgetModalProps> = ({
   onClose,
   onSave,
 }) => {
+  useDiscreetMode();
   const [value, setValue] = useState(String(currentBudget));
   const [error, setError] = useState('');
 
@@ -49,7 +51,7 @@ export const BudgetModal: React.FC<BudgetModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-50 bg-black/50 sm:bg-black/45 sm:backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4 animate-modal-backdrop"
       role="dialog"
       aria-modal="true"
       aria-labelledby="budget-modal-title"
@@ -146,4 +148,6 @@ export const BudgetModal: React.FC<BudgetModalProps> = ({
       </div>
     </div>
   );
-};
+});
+
+BudgetModal.displayName = 'BudgetModal';

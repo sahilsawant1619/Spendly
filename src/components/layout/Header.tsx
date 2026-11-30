@@ -23,7 +23,7 @@ interface HeaderProps {
   onToggleNotifications: () => void;
 }
 
-export const Header: React.FC<HeaderProps> = ({
+export const Header: React.FC<HeaderProps> = React.memo(({
   searchQuery,
   onSearchChange,
   onSearchSubmit,
@@ -64,7 +64,7 @@ export const Header: React.FC<HeaderProps> = ({
   const showPhoto = Boolean(userPhotoUrl && !avatarError);
 
   return (
-    <header className="sticky top-0 z-20 bg-[#F8F9F7]/95 dark:bg-[#0E1210]/95 backdrop-blur-md border-b border-[#EAECE8]/80 dark:border-[#1E2520] px-3.5 sm:px-6 lg:px-8 py-1.5 sm:py-3 lg:py-3.5 no-print">
+    <header className="sticky top-0 z-20 bg-[#F8F9F7] dark:bg-[#0E1210] lg:bg-[#F8F9F7]/95 lg:dark:bg-[#0E1210]/95 lg:backdrop-blur-md border-b border-[#EAECE8]/80 dark:border-[#1E2520] px-3.5 sm:px-6 lg:px-8 py-1.5 sm:py-3 lg:py-3.5 no-print">
       <div className="flex items-center justify-between gap-2 sm:gap-3 max-w-[1360px] mx-auto min-h-[40px]">
         {/* Mobile Brand Mark */}
         <div className="lg:hidden shrink-0">
@@ -269,4 +269,6 @@ export const Header: React.FC<HeaderProps> = ({
       </div>
     </header>
   );
-};
+});
+
+Header.displayName = 'Header';

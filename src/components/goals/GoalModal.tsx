@@ -9,7 +9,7 @@ interface GoalModalProps {
   onSave: (data: Omit<FinancialGoal, 'id'>, existingId?: string) => void;
 }
 
-export const GoalModal: React.FC<GoalModalProps> = ({
+export const GoalModal: React.FC<GoalModalProps> = React.memo(({
   isOpen,
   editingGoal,
   onClose,
@@ -78,7 +78,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-50 bg-black/50 sm:bg-black/45 sm:backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4 animate-modal-backdrop"
       role="dialog"
       aria-modal="true"
       aria-labelledby="goal-modal-title"
@@ -226,4 +226,6 @@ export const GoalModal: React.FC<GoalModalProps> = ({
       </div>
     </div>
   );
-};
+});
+
+GoalModal.displayName = 'GoalModal';

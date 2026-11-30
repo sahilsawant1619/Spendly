@@ -6,6 +6,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { CurrencyCode } from '../../types/finance';
+import { useDiscreetMode } from '../../utils/discreetContext';
 import {
   formatCurrency,
   MonthMetrics,
@@ -138,10 +139,11 @@ function formatDelta(
   };
 }
 
-export const SummaryCards: React.FC<SummaryCardsProps> = ({
+export const SummaryCards: React.FC<SummaryCardsProps> = React.memo(({
   metrics,
   currency,
 }) => {
+  useDiscreetMode();
 
   const balanceDelta = formatDelta(metrics.balanceDeltaPct, false);
   const expensesDelta = formatDelta(metrics.expensesDeltaPct, true);
@@ -336,4 +338,6 @@ export const SummaryCards: React.FC<SummaryCardsProps> = ({
       </div>
     </section>
   );
-};
+});
+
+SummaryCards.displayName = 'SummaryCards';

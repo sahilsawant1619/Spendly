@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Edit3, Plus, Target, Trash2, Wallet } from 'lucide-react';
 import { CurrencyCode, FinancialGoal } from '../../types/finance';
+import { useDiscreetMode } from '../../utils/discreetContext';
 import { formatCurrency, formatShortDate } from '../../utils/finance';
 
 interface GoalsViewProps {
@@ -15,7 +16,7 @@ interface GoalsViewProps {
   onContributeGoal: (id: string, delta: number) => void;
 }
 
-export const GoalsView: React.FC<GoalsViewProps> = ({
+export const GoalsView: React.FC<GoalsViewProps> = React.memo(({
   goals,
   currency,
   monthlyBudget,
@@ -26,6 +27,7 @@ export const GoalsView: React.FC<GoalsViewProps> = ({
   onDeleteGoal,
   onContributeGoal,
 }) => {
+  useDiscreetMode();
   const [contribGoalId, setContribGoalId] = useState<string | null>(null);
   const [contribAmount, setContribAmount] = useState('');
 
@@ -286,5 +288,7 @@ export const GoalsView: React.FC<GoalsViewProps> = ({
       </section>
     </div>
   );
-};
+});
+
+GoalsView.displayName = 'GoalsView';
 

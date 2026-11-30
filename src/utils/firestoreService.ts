@@ -121,7 +121,7 @@ async function commitFirestoreWrite(
 
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
   const timeoutPromise = new Promise<void>((resolve) => {
-    timeoutId = setTimeout(resolve, 1500);
+    timeoutId = setTimeout(resolve, 650);
   });
 
   try {
@@ -466,10 +466,15 @@ export function subscribeTransactions(
     limit(TRANSACTIONS_QUERY_LIMIT)
   );
   return subscribeWithRecovery(
-    (handleListenerError) =>
-      onSnapshot(
+    (handleListenerError) => {
+      let hasDeliveredInitial = false;
+      return onSnapshot(
         q,
         (snapshot) => {
+          if (hasDeliveredInitial && snapshot.docChanges().length === 0) {
+            return;
+          }
+          hasDeliveredInitial = true;
           const list: Transaction[] = snapshot.docs.map((docSnap) => {
             const d = docSnap.data();
             return {
@@ -488,7 +493,8 @@ export function subscribeTransactions(
           onData(list);
         },
         handleListenerError
-      ),
+      );
+    },
     OperationType.LIST,
     path,
     onError
@@ -507,10 +513,15 @@ export function subscribeGoals(
     limit(GOALS_QUERY_LIMIT)
   );
   return subscribeWithRecovery(
-    (handleListenerError) =>
-      onSnapshot(
+    (handleListenerError) => {
+      let hasDeliveredInitial = false;
+      return onSnapshot(
         q,
         (snapshot) => {
+          if (hasDeliveredInitial && snapshot.docChanges().length === 0) {
+            return;
+          }
+          hasDeliveredInitial = true;
           const list: FinancialGoal[] = snapshot.docs.map((docSnap) => {
             const d = docSnap.data();
             return {
@@ -525,7 +536,8 @@ export function subscribeGoals(
           onData(list);
         },
         handleListenerError
-      ),
+      );
+    },
     OperationType.LIST,
     path,
     onError

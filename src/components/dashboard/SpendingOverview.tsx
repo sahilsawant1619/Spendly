@@ -2,6 +2,7 @@ import React from 'react';
 import { BarChart2 } from 'lucide-react';
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts';
 import { CurrencyCode, OverviewRange } from '../../types/finance';
+import { useDiscreetMode } from '../../utils/discreetContext';
 import { CategoryBreakdownItem, formatCurrency } from '../../utils/finance';
 
 interface SpendingOverviewProps {
@@ -19,7 +20,7 @@ const RANGE_OPTIONS: { id: OverviewRange; label: string }[] = [
   { id: 'last_3_months', label: 'Last 3 Months' },
 ];
 
-export const SpendingOverview: React.FC<SpendingOverviewProps> = ({
+export const SpendingOverview: React.FC<SpendingOverviewProps> = React.memo(({
   totalSpent,
   items,
   range,
@@ -27,6 +28,7 @@ export const SpendingOverview: React.FC<SpendingOverviewProps> = ({
   currency,
   onAddExpense,
 }) => {
+  useDiscreetMode();
   return (
     <section
       aria-label="Spending Overview"
@@ -178,4 +180,6 @@ export const SpendingOverview: React.FC<SpendingOverviewProps> = ({
       )}
     </section>
   );
-};
+});
+
+SpendingOverview.displayName = 'SpendingOverview';
