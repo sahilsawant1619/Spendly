@@ -72,10 +72,10 @@ export const QuickAddExpenseBar: React.FC<QuickAddExpenseBarProps> = React.memo(
   };
 
   return (
-    <section aria-label="Quick Add Expense">
+    <section aria-label="Quick Add Expense" className="sm:hidden">
       <form
         onSubmit={handleSubmit}
-        className="bg-white dark:bg-[#141A16] rounded-2xl border border-[#EAECE8] dark:border-[#232B25] px-3 sm:px-4 py-2 sm:py-2.5 shadow-2xs"
+        className="w-full bg-white dark:bg-[#141A16] rounded-2xl border border-[#EAECE8] dark:border-[#232B25] px-3 py-2 shadow-2xs"
       >
         <div className="flex items-center gap-2 sm:gap-2.5">
           <div

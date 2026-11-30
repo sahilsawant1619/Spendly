@@ -1444,6 +1444,7 @@ export default function App() {
           hasWarningNotification={hasWarningNotification}
           isNotificationsActive={activeTab === 'notifications'}
           onToggleNotifications={handleToggleNotifications}
+          showSearch={activeTab === 'dashboard' || activeTab === 'transactions'}
         />
 
         {showOfflineNotice && !isOnline && (

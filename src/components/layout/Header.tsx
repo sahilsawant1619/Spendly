@@ -21,6 +21,7 @@ interface HeaderProps {
   hasWarningNotification: boolean;
   isNotificationsActive: boolean;
   onToggleNotifications: () => void;
+  showSearch?: boolean;
 }
 
 export const Header: React.FC<HeaderProps> = React.memo(({
@@ -40,6 +41,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
   hasWarningNotification,
   isNotificationsActive,
   onToggleNotifications,
+  showSearch = true,
 }) => {
   const [profileOpen, setProfileOpen] = useState(false);
   const [avatarError, setAvatarError] = useState(false);
@@ -78,33 +80,37 @@ export const Header: React.FC<HeaderProps> = React.memo(({
         </div>
 
         {/* Desktop Search Field */}
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            onSearchSubmit();
-          }}
-          className="hidden sm:flex items-center flex-1 max-w-[440px] relative"
-        >
-          <Search className="w-4 h-4 text-[#6B756D] dark:text-[#8E9B92] absolute left-4 pointer-events-none" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Search transactions..."
-            aria-label="Search transactions"
-            className="w-full h-10 pl-10 pr-9 rounded-full bg-white dark:bg-[#151B17] border border-[#E5E8E3] dark:border-[#242D27] text-[13.5px] text-[#181C19] dark:text-[#EDF2EE] placeholder:text-[#7D877F] dark:placeholder:text-[#6E7A71] focus:outline-none focus:border-[#144E2D] dark:focus:border-[#4ADE80] transition-colors"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => onSearchChange('')}
-              aria-label="Clear search"
-              className="absolute right-3 p-1 rounded-full text-[#7D877F] hover:text-[#181C19] dark:hover:text-white cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
-        </form>
+        {showSearch ? (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              onSearchSubmit();
+            }}
+            className="hidden sm:flex items-center flex-1 max-w-[440px] relative"
+          >
+            <Search className="w-4 h-4 text-[#6B756D] dark:text-[#8E9B92] absolute left-4 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => onSearchChange(e.target.value)}
+              placeholder="Search transactions..."
+              aria-label="Search transactions"
+              className="w-full h-10 pl-10 pr-9 rounded-full bg-white dark:bg-[#151B17] border border-[#E5E8E3] dark:border-[#242D27] text-[13.5px] text-[#181C19] dark:text-[#EDF2EE] placeholder:text-[#7D877F] dark:placeholder:text-[#6E7A71] focus:outline-none focus:border-[#144E2D] dark:focus:border-[#4ADE80] transition-colors"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => onSearchChange('')}
+                aria-label="Clear search"
+                className="absolute right-3 p-1 rounded-full text-[#7D877F] hover:text-[#181C19] dark:hover:text-white cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </form>
+        ) : (
+          <div className="hidden sm:block flex-1" aria-hidden="true" />
+        )}
 
         {/* Right Controls */}
         <div className="flex items-center gap-1 sm:gap-2.5 shrink-0">
