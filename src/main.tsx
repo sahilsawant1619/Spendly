@@ -1,4 +1,5 @@
 import { createRoot } from 'react-dom/client';
+import { Analytics } from '@vercel/analytics/react';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/common/ErrorBoundary.tsx';
@@ -17,11 +18,14 @@ if (import.meta.env.PROD && !firebaseConfigError) {
 }
 
 createRoot(document.getElementById('root')!).render(
-  firebaseConfigError ? (
-    <FirebaseConfigErrorScreen validation={firebaseConfigValidation} />
-  ) : (
-    <ErrorBoundary>
-      <App />
-    </ErrorBoundary>
-  )
+  <>
+    {firebaseConfigError ? (
+      <FirebaseConfigErrorScreen validation={firebaseConfigValidation} />
+    ) : (
+      <ErrorBoundary>
+        <App />
+      </ErrorBoundary>
+    )}
+    <Analytics />
+  </>
 );
