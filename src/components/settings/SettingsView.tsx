@@ -39,6 +39,9 @@ interface SettingsViewProps {
   currentMonthExpenses?: number;
   transactionCount: number;
   initialSection?: SettingsSection | null;
+  activeSection?: SettingsSection | null;
+  onSelectSection?: (section: SettingsSection) => void;
+  onBackSection?: () => void;
   onUpdateSettings: (next: AppSettings) => void;
   onToggleDiscreetMode: (next?: boolean) => void;
   onExportCSV: () => void;
@@ -58,6 +61,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   currentMonthExpenses = 0,
   transactionCount,
   initialSection = null,
+  activeSection: controlledSection,
+  onSelectSection,
+  onBackSection,
   onUpdateSettings,
   onToggleDiscreetMode,
   onExportCSV,
@@ -65,11 +71,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onDeleteAccount,
   onSignOut,
 }) => {
-  const [activeSection, setActiveSection] = useState<SettingsSection | null>(initialSection);
+  const [internalSection, setInternalSection] = useState<SettingsSection | null>(initialSection);
 
   useEffect(() => {
-    setActiveSection(initialSection);
+    setInternalSection(initialSection);
   }, [initialSection]);
+
+  const isControlled = controlledSection !== undefined;
+  const activeSection = isControlled ? controlledSection : internalSection;
+
+  const openSection = (section: SettingsSection) => {
+    if (onSelectSection) {
+      onSelectSection(section);
+    } else {
+      setInternalSection(section);
+    }
+  };
+
+  const handleBack = () => {
+    if (onBackSection) {
+      onBackSection();
+    } else {
+      setInternalSection(null);
+    }
+  };
 
   if (activeSection === 'profile') {
     return (
@@ -80,7 +105,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           userPhotoUrl={userPhotoUrl}
           currentMonthExpenses={currentMonthExpenses}
           onUpdateSettings={onUpdateSettings}
-          onBack={() => setActiveSection(null)}
+          onBack={handleBack}
         />
       </div>
     );
@@ -92,7 +117,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <AppearanceCurrencyPage
           settings={settings}
           onUpdateSettings={onUpdateSettings}
-          onBack={() => setActiveSection(null)}
+          onBack={handleBack}
         />
       </div>
     );
@@ -110,7 +135,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           onClearAllData={onClearAllData}
           onDeleteAccount={onDeleteAccount}
           onSignOut={onSignOut}
-          onBack={() => setActiveSection(null)}
+          onBack={handleBack}
         />
       </div>
     );
@@ -119,7 +144,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   if (activeSection === 'notifications') {
     return (
       <div className="max-w-2xl">
-        <NotificationsPage onBack={() => setActiveSection(null)} />
+        <NotificationsPage onBack={handleBack} />
       </div>
     );
   }
@@ -132,7 +157,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           userEmail={userEmail}
           discreetMode={discreetMode}
           onToggleDiscreetMode={onToggleDiscreetMode}
-          onBack={() => setActiveSection(null)}
+          onBack={handleBack}
         />
       </div>
     );
@@ -144,7 +169,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <AboutSpendlyPage
           userEmail={userEmail}
           userName={settings.userName}
-          onBack={() => setActiveSection(null)}
+          onBack={handleBack}
         />
       </div>
     );
@@ -204,7 +229,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {/* Primary Section: Profile & Monthly Budget */}
       <button
         type="button"
-        onClick={() => setActiveSection('profile')}
+        onClick={() => openSection('profile')}
         className="w-full text-left flex items-center justify-between gap-3 px-4 py-3.5 rounded-2xl bg-[#EAF4EC] hover:bg-[#E1EFE4] dark:bg-[#14251B] dark:hover:bg-[#192E22] border border-[#D4E7D7] dark:border-[#21392B] transition-colors cursor-pointer"
       >
         <div className="flex items-center gap-3.5 min-w-0">
@@ -231,7 +256,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <button
               key={row.id}
               type="button"
-              onClick={() => setActiveSection(row.id)}
+              onClick={() => openSection(row.id)}
               className="w-full text-left flex items-center justify-between gap-3 px-4 py-3.5 hover:bg-[#F7F9F6] dark:hover:bg-[#1A221D] transition-colors cursor-pointer"
             >
               <div className="flex items-center gap-3.5 min-w-0">

@@ -7,7 +7,7 @@ import {
   clearLocalFirestoreCache,
   SafeFirestoreError,
 } from '../../firebase';
-import { clearAllUserLocalStorage } from '../../utils/privacy';
+import { clearAllUserLocalStorage, markJustSignedOut } from '../../utils/privacy';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -114,8 +114,12 @@ export class ErrorBoundary extends React.Component<
               onClick={async () => {
                 try {
                   clearAllUserLocalStorage();
+                  markJustSignedOut();
                   await signOut(auth);
-                  await clearLocalFirestoreCache();
+                  await Promise.race([
+                    clearLocalFirestoreCache(),
+                    new Promise<void>((resolve) => window.setTimeout(resolve, 1500)),
+                  ]);
                 } finally {
                   window.location.reload();
                 }

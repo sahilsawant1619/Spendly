@@ -303,6 +303,31 @@ export function clearAllUserLocalStorage(
   }
 }
 
+const JUST_SIGNED_OUT_SESSION_KEY = 'spendly_just_signed_out';
+
+export function markJustSignedOut(): void {
+  if (typeof window === 'undefined' || !window.sessionStorage) return;
+  try {
+    window.sessionStorage.setItem(JUST_SIGNED_OUT_SESSION_KEY, '1');
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function consumeJustSignedOut(): boolean {
+  if (typeof window === 'undefined' || !window.sessionStorage) return false;
+  try {
+    const flag = window.sessionStorage.getItem(JUST_SIGNED_OUT_SESSION_KEY);
+    if (flag === '1') {
+      window.sessionStorage.removeItem(JUST_SIGNED_OUT_SESSION_KEY);
+      return true;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return false;
+}
+
 export function mapReauthError(err: unknown): string {
   const code =
     typeof err === 'object' && err !== null && 'code' in err

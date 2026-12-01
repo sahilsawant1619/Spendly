@@ -28,7 +28,7 @@ import { Header } from './components/layout/Header';
 import { Sidebar, SpendlyLogo } from './components/layout/Sidebar';
 import { NotificationsView } from './components/notifications/NotificationsView';
 import { ReportsView } from './components/reports/ReportsView';
-import { SettingsView } from './components/settings/SettingsView';
+import { SettingsSection, SettingsView } from './components/settings/SettingsView';
 import { TransactionModal } from './components/transactions/TransactionModal';
 import {
   CompletedTransactionReceipt,
@@ -97,6 +97,7 @@ import {
 } from './utils/notifications';
 import {
   clearAllUserLocalStorage,
+  consumeJustSignedOut,
   DEFAULT_PRIVACY_PREFS,
   getAutoLockDurationMs,
   isSessionLockedOrExpired,
@@ -104,6 +105,7 @@ import {
   loadPrivacyPrefs,
   lockStateKeyForUser,
   mapReauthError,
+  markJustSignedOut,
   markSessionLocked,
   PRIVACY_PREFS_EVENT,
   PrivacyPrefs,
@@ -112,9 +114,25 @@ import {
   unlockSessionState,
 } from './utils/privacy';
 
+interface SpendlyHistoryState {
+  spendly: true;
+  tab: NavTab;
+  settingsSection: SettingsSection | null;
+}
+
+function isSpendlyHistoryState(state: unknown): state is SpendlyHistoryState {
+  return (
+    typeof state === 'object' &&
+    state !== null &&
+    (state as { spendly?: unknown }).spendly === true &&
+    typeof (state as { tab?: unknown }).tab === 'string'
+  );
+}
+
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [skipAuthSplash] = useState<boolean>(() => consumeJustSignedOut());
   const [verificationTick, setVerificationTick] = useState(0);
   const [firestoreReady, setFirestoreReady] = useState(false);
   const [onboardingPending, setOnboardingPending] = useState(false);
@@ -134,7 +152,12 @@ export default function App() {
   });
 
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
+  const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null);
   const previousTabRef = useRef<NavTab>('dashboard');
+  const activeTabRef = useRef<NavTab>(activeTab);
+  activeTabRef.current = activeTab;
+  const settingsSectionRef = useRef<SettingsSection | null>(settingsSection);
+  settingsSectionRef.current = settingsSection;
   const [selectedMonth, setSelectedMonth] = useState<string>(() => getMonthKey(getTodayISO()));
   const [overviewRange, setOverviewRange] = useState<OverviewRange>('this_month');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -215,6 +238,49 @@ export default function App() {
       }
     }
     activeUnsubsRef.current = [];
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    if (!isSpendlyHistoryState(window.history.state)) {
+      try {
+        window.history.replaceState(
+          {
+            spendly: true,
+            tab: activeTabRef.current,
+            settingsSection: settingsSectionRef.current,
+          } satisfies SpendlyHistoryState,
+          ''
+        );
+      } catch {
+        // Ignore history errors in restricted environments
+      }
+    }
+
+    const handlePopState = (event: PopStateEvent) => {
+      const state = event.state;
+      if (isSpendlyHistoryState(state)) {
+        if (state.tab !== 'notifications') {
+          previousTabRef.current = state.tab;
+        }
+        setActiveTab(state.tab);
+        setSettingsSection(state.tab === 'settings' ? state.settingsSection ?? null : null);
+        return;
+      }
+
+      if (activeTabRef.current === 'settings' && settingsSectionRef.current !== null) {
+        setSettingsSection(null);
+        return;
+      }
+      if (activeTabRef.current !== 'dashboard') {
+        setActiveTab('dashboard');
+        setSettingsSection(null);
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
   useEffect(() => {
@@ -799,6 +865,8 @@ export default function App() {
       detachActiveListeners();
       // 2. Purge all user-specific localStorage / sessionStorage keys
       clearAllUserLocalStorage();
+      // Mark sign-out reload so AuthScreen opens directly without the loading splash
+      markJustSignedOut();
       // 3. Reset in-memory financial state immediately
       setTransactions([]);
       setGoals([]);
@@ -818,11 +886,74 @@ export default function App() {
     }
   }, [detachActiveListeners]);
 
-  const handleSelectTab = useCallback((tab: NavTab) => {
-    if (tab !== 'notifications') {
-      previousTabRef.current = tab;
+  const pushNavigationState = useCallback((tab: NavTab, section: SettingsSection | null) => {
+    if (typeof window === 'undefined') return;
+    try {
+      const current = window.history.state;
+      if (
+        isSpendlyHistoryState(current) &&
+        current.tab === tab &&
+        current.settingsSection === section
+      ) {
+        return;
+      }
+      window.history.pushState(
+        { spendly: true, tab, settingsSection: section } satisfies SpendlyHistoryState,
+        ''
+      );
+    } catch {
+      // Ignore history errors in restricted environments
     }
-    setActiveTab(tab);
+  }, []);
+
+  const handleSelectTab = useCallback(
+    (tab: NavTab) => {
+      if (tab === activeTabRef.current) {
+        if (tab === 'settings' && settingsSectionRef.current !== null) {
+          const current = typeof window !== 'undefined' ? window.history.state : null;
+          if (
+            isSpendlyHistoryState(current) &&
+            current.tab === 'settings' &&
+            current.settingsSection !== null
+          ) {
+            window.history.back();
+          } else {
+            setSettingsSection(null);
+          }
+        }
+        return;
+      }
+      if (tab !== 'notifications') {
+        previousTabRef.current = tab;
+      }
+      setActiveTab(tab);
+      setSettingsSection(null);
+      pushNavigationState(tab, null);
+    },
+    [pushNavigationState]
+  );
+
+  const handleSelectSettingsSection = useCallback(
+    (section: SettingsSection) => {
+      setSettingsSection(section);
+      pushNavigationState('settings', section);
+    },
+    [pushNavigationState]
+  );
+
+  const handleBackFromSettingsSection = useCallback(() => {
+    if (typeof window !== 'undefined') {
+      const current = window.history.state;
+      if (
+        isSpendlyHistoryState(current) &&
+        current.tab === 'settings' &&
+        current.settingsSection !== null
+      ) {
+        window.history.back();
+        return;
+      }
+    }
+    setSettingsSection(null);
   }, []);
 
   const handleSearchSubmit = useCallback(() => {
@@ -838,18 +969,26 @@ export default function App() {
   }, [handleSelectTab]);
 
   const handleReturnFromNotifications = useCallback(() => {
+    if (typeof window !== 'undefined') {
+      const current = window.history.state;
+      if (isSpendlyHistoryState(current) && current.tab === 'notifications') {
+        window.history.back();
+        return;
+      }
+    }
     setActiveTab(previousTabRef.current || 'dashboard');
   }, []);
 
   const handleToggleNotifications = useCallback(() => {
-    setActiveTab((prev) => {
-      if (prev === 'notifications') {
-        return previousTabRef.current || 'dashboard';
-      }
-      previousTabRef.current = prev;
-      return 'notifications';
-    });
-  }, []);
+    if (activeTabRef.current === 'notifications') {
+      handleReturnFromNotifications();
+      return;
+    }
+    previousTabRef.current = activeTabRef.current;
+    setActiveTab('notifications');
+    setSettingsSection(null);
+    pushNavigationState('notifications', null);
+  }, [handleReturnFromNotifications, pushNavigationState]);
 
   const handleDismissNotification = useCallback((id: string) => {
     setDismissedNotifIds((prev) => {
@@ -1196,8 +1335,8 @@ export default function App() {
     });
   }, []);
 
-  // Auth loading state
-  if (!authReady) {
+  // Auth loading state (skipped immediately after an explicit sign-out reload)
+  if (!authReady && !skipAuthSplash) {
     return (
       <div className="min-h-screen bg-[#F8F9F7] dark:bg-[#0E1210] flex flex-col items-center justify-center gap-4">
         <SpendlyLogo />
@@ -1401,11 +1540,15 @@ export default function App() {
     try {
       detachActiveListeners();
       clearAllUserLocalStorage();
+      markJustSignedOut();
       setTransactions([]);
       setGoals([]);
       setDiscreetMode(false);
       setCurrencyMasking(false);
-      await clearLocalFirestoreCache();
+      await Promise.race([
+        clearLocalFirestoreCache(),
+        new Promise<void>((resolve) => window.setTimeout(resolve, 1500)),
+      ]);
     } finally {
       window.location.reload();
     }
@@ -1692,6 +1835,9 @@ export default function App() {
                   discreetMode={discreetMode}
                   currentMonthExpenses={monthMetrics.totalExpenses}
                   transactionCount={transactions.length}
+                  activeSection={settingsSection}
+                  onSelectSection={handleSelectSettingsSection}
+                  onBackSection={handleBackFromSettingsSection}
                   onUpdateSettings={updateSettings}
                   onToggleDiscreetMode={handleToggleDiscreetMode}
                   onExportCSV={handleExportBackupCSV}
