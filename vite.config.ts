@@ -38,6 +38,25 @@ export default defineConfig(({mode}) => {
     plugins: [
       react(),
       tailwindcss(),
+      // Prevent vite-plugin-pwa's dev SW shim from invoking import.meta.hot.send()
+      // when HMR is disabled (DISABLE_HMR=true) or dev PWA is disabled.
+      {
+        name: 'pwa-dev-hmr-guard',
+        apply: 'serve',
+        enforce: 'pre' as const,
+        resolveId(id: string) {
+          if (id === '/@vite-plugin-pwa/pwa-entry-point-loaded') {
+            return '\0/@vite-plugin-pwa/pwa-entry-point-loaded';
+          }
+          return null;
+        },
+        load(id: string) {
+          if (id === '\0/@vite-plugin-pwa/pwa-entry-point-loaded') {
+            return 'export default function registerDevSW() {}\n';
+          }
+          return null;
+        },
+      },
       VitePWA({
         registerType: 'autoUpdate',
         includeAssets: [

@@ -136,6 +136,7 @@ export default function App() {
   const [verificationTick, setVerificationTick] = useState(0);
   const [firestoreReady, setFirestoreReady] = useState(false);
   const [onboardingPending, setOnboardingPending] = useState(false);
+  const [onboardingCheckedUid, setOnboardingCheckedUid] = useState<string | null>(null);
   const [loadingSampleData, setLoadingSampleData] = useState(false);
   const [offlineError, setOfflineError] = useState<string | null>(null);
   const [asyncError, setAsyncError] = useState<Error | null>(null);
@@ -398,6 +399,7 @@ export default function App() {
         setGoals([]);
         setFirestoreReady(false);
         setOnboardingPending(false);
+        setOnboardingCheckedUid(null);
         setLoadingSampleData(false);
         setTxReceipt(null);
         setSessionLocked(false);
@@ -597,6 +599,7 @@ export default function App() {
           }
           setOnboardingPending(hasPendingFlag);
         }
+        setOnboardingCheckedUid(userUid);
 
         const handleListenerFailure = (err: Error) => {
           if (cancelled) return;
@@ -686,6 +689,7 @@ export default function App() {
             (err instanceof SafeFirestoreError && err.category === 'offline')
           ) {
             // Do not lock the user out when offline — let them use local cache
+            setOnboardingCheckedUid(userUid);
             setFirestoreReady(true);
           } else {
             setAsyncError(err instanceof Error ? err : new Error(String(err)));
@@ -1426,8 +1430,39 @@ export default function App() {
     );
   }
 
+  let hasCachedOnboardingPending = false;
+  let hasCachedReturningProfile = false;
+  if (typeof window !== 'undefined') {
+    try {
+      hasCachedOnboardingPending =
+        localStorage.getItem(`spendly_onboarding_pending_${user.uid}`) === '1';
+      hasCachedReturningProfile =
+        !hasCachedOnboardingPending &&
+        Boolean(localStorage.getItem(`spendly_settings_cache_${user.uid}`));
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  const isOnboardingResolved = onboardingCheckedUid === user.uid;
+  const showOnboardingScreen =
+    onboardingPending || (!isOnboardingResolved && hasCachedOnboardingPending);
+
+  // Hold dashboard mount until the initial profile check resolves for fresh sign-ins
+  // so brand-new accounts go directly to OnboardingChoiceScreen without flashing the dashboard.
+  if (!isOnboardingResolved && !hasCachedOnboardingPending && !hasCachedReturningProfile) {
+    return (
+      <div className="min-h-screen bg-[#F8F9F7] dark:bg-[#0E1210] flex flex-col items-center justify-center gap-4">
+        <SpendlyLogo />
+        <p className="text-xs font-medium text-[#647067] dark:text-[#96A399]">
+          Preparing your workspace...
+        </p>
+      </div>
+    );
+  }
+
   // First-time onboarding choice for brand-new accounts
-  if (onboardingPending) {
+  if (showOnboardingScreen) {
     const onboardingName =
       settings.userName && settings.userName !== DEFAULT_SETTINGS.userName
         ? settings.userName
@@ -1448,6 +1483,7 @@ export default function App() {
         onStartFresh={() => {
           clearOnboardingFlag();
           setOnboardingPending(false);
+          setOnboardingCheckedUid(user.uid);
           setSelectedMonth(getMonthKey(getTodayISO()));
           showToast('Account ready. Add your first transaction!');
         }}
@@ -1459,6 +1495,7 @@ export default function App() {
               clearOnboardingFlag();
               setSelectedMonth('2026-11');
               setOnboardingPending(false);
+              setOnboardingCheckedUid(user.uid);
               showToast('Sample data loaded. You can clear it anytime in Settings.');
             } catch (err) {
               showToast(
