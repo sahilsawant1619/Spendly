@@ -103,7 +103,7 @@ export default defineConfig(({mode}) => {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,json}'],
           maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//, /^\/__\//],
+          navigateFallbackDenylist: [/^\/api\//, /^\/__\//, /^\/(?:robots\.txt|sitemap\.xml)$/],
           cleanupOutdatedCaches: true,
           clientsClaim: true,
           skipWaiting: true,
